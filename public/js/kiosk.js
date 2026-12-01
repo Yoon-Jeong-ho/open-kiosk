@@ -207,10 +207,10 @@ export async function kioskPage(main) {
       const answer = $('#product-info-answer', d);
       if (!answer.hidden) { answer.hidden = true; infoButton.setAttribute('aria-expanded', 'false'); return; }
       if (busy) return;
-      setBusy(true); infoButton.disabled = true;
+      setBusy(true); infoButton.setAttribute('aria-busy', 'true');
       try { await lookupInformation(name(product) + ' ' + t('menuInformation'), d); }
       catch (err) { await fail(err); if (d.open) { answer.textContent = lastReply; answer.hidden = false; infoButton.setAttribute('aria-expanded', 'true'); } }
-      finally { if (alive) setBusy(false); infoButton.disabled = false; }
+      finally { if (alive) setBusy(false); infoButton.removeAttribute('aria-busy'); }
     };
     const update = () => { $('#quantity-value', d).textContent = q; $('#quantity-minus', d).disabled = q === 1; $('#quantity-plus', d).disabled = q === 20; $('#add-to-cart', d).disabled = needsTemp && !selected; $('#add-to-cart', d).textContent = !needsTemp || selected ? t('add', { quantity: countText(q, product), price: money(q * (product.price + (product.addons || []).filter((a) => selectedAddons.includes(a.id)).reduce((n, a) => n + a.price, 0))) }) : t('chooseTemp'); };
     $$('input[name=temperature]', d).forEach((r) => r.onchange = () => { selected = r.value; update(); });
