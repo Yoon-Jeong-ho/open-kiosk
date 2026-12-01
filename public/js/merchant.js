@@ -27,7 +27,8 @@ export function bindSignup(config, navigate) {
 export async function checkout(config, navigate, main) {
   let alive = true;
   try {
-    const { store } = await api('/api/merchant/me');
+    const { store, kit_offer_eligible } = await api('/api/merchant/me');
+    let kitOfferEligible = kit_offer_eligible;
     if (location.pathname !== '/checkout') return;
     const plan = chosenPlan(config);
     const nonce = crypto.randomUUID();
@@ -43,13 +44,13 @@ export async function checkout(config, navigate, main) {
               <b>${won(option.price)}원</b>
             </label>`).join('')}
           </fieldset>
-          <p class="muted small">장비·설치비는 첫 달에 한 번 반영됩니다. 모든 금액은 부가세 포함 가상 견적입니다.</p>
+          <p class="muted small">매장당 첫 키트 도입 시 첫 달 구독료가 50% 할인됩니다. 모든 금액은 부가세 포함입니다.</p>
         </div>
         <form class="form-card checkout-summary" id="checkout-form">
           <div class="summary-heading"><span>도입 견적</span><span class="demo-tag">DEMO</span></div>
           <h2>${e(plan.name)}</h2><p>${e(store.name)}</p>
           <dl aria-live="polite" aria-atomic="true">
-            <div><dt>월 구독료</dt><dd>${won(plan.price)}원</dd></div>
+            <div><dt id="intro-price-label">첫 달 구독료</dt><dd id="intro-price">${won(plan.price)}원</dd></div>
             <div><dt>장비·설치비 (1회)</dt><dd id="equipment-price">0원</dd></div>
             <div><dt>첫 달 합계</dt><dd id="first-month-total">${won(plan.price)}원</dd></div>
             <div><dt>다음 달부터</dt><dd>월 ${won(plan.price)}원</dd></div>
@@ -62,11 +63,16 @@ export async function checkout(config, navigate, main) {
       </div></section>`;
     const form = $('#checkout-form');
     const options = $('.equipment-options');
-    options.onchange = () => {
+    const currentDiscount = (equipment) => equipment === 'kit' && kitOfferEligible ? plan.kitIntroDiscount : 0;
+    const updateSummary = () => {
       const option = config.equipmentOptions[new FormData(form).get('equipment')];
+      const discount = currentDiscount(option.id);
+      $('#intro-price-label').textContent = discount ? '첫 달 구독료 (50% 할인)' : '첫 달 구독료';
+      $('#intro-price').textContent = `${won(plan.price - discount)}원`;
       $('#equipment-price').textContent = `${won(option.price)}원`;
-      $('#first-month-total').textContent = `${won(plan.price + option.price)}원`;
+      $('#first-month-total').textContent = `${won(plan.price - discount + option.price)}원`;
     };
+    options.onchange = updateSummary;
     form.onsubmit = async (event) => {
       event.preventDefault();
       const btn = $('button[type=submit]', form);
@@ -75,11 +81,21 @@ export async function checkout(config, navigate, main) {
       options.disabled = true;
       try {
         await api('/api/subscription/demo', { method: 'POST', body: {
-          plan: plan.id, equipment: data.get('equipment'), idempotency_key: nonce, demo_acknowledged: data.has('acknowledged'),
+          plan: plan.id, equipment: data.get('equipment'), expected_discount: currentDiscount(data.get('equipment')),
+          idempotency_key: nonce, demo_acknowledged: data.has('acknowledged'),
         } });
         if (alive) { toast('매장 견적을 저장했어요.'); navigate('/dashboard?tab=subscription'); }
       } catch (err) {
-        if (alive) { $('#checkout-error').textContent = err.message; btn.disabled = false; options.disabled = false; }
+        if (alive) {
+          options.disabled = false;
+          if (err.code === 'kit_offer_changed') {
+            kitOfferEligible = false;
+            form.elements.acknowledged.checked = false;
+            updateSummary();
+          }
+          $('#checkout-error').textContent = err.message;
+          btn.disabled = false;
+        }
       }
     };
   } catch (err) { if (err.status === 401) navigate(`/signup?plan=${chosenPlan(config).id}`); else main.innerHTML = errorPanel(err.message); }
@@ -190,8 +206,9 @@ export async function dashboard(config, navigate, main) {
         <p>${plan ? `월 구독료 ${won(plan.price)}원 · 부가세 포함` : '요금제를 선택하고 설치 견적을 만들어 보세요.'}</p>
         ${quote && equipment ? `<section class="saved-quote"><h3>최근 저장한 견적</h3>
           <dl><div><dt>요금제</dt><dd>${e(config.plans[quote.plan].name)}</dd></div>
+            <div><dt>첫 달 구독료${quote.first_month_discount ? ' (50% 할인)' : ''}</dt><dd>${won(quote.amount - quote.first_month_discount)}원</dd></div>
             <div><dt>${e(equipment.name)} (1회)</dt><dd>${won(quote.equipment_amount)}원</dd></div>
-            <div><dt>첫 달 합계</dt><dd>${won(quote.amount + quote.equipment_amount)}원</dd></div>
+            <div><dt>첫 달 합계</dt><dd>${won(quote.amount - quote.first_month_discount + quote.equipment_amount)}원</dd></div>
             <div><dt>다음 달부터</dt><dd>월 ${won(quote.amount)}원</dd></div></dl></section>` : ''}
         <div class="subscription-zero"><span>실제 청구 금액</span><b>0원</b></div>
         <div class="button-row"><a class="btn btn-dark" href="/pricing">${plan ? '요금제·장비 다시 선택' : '요금제 체험하기'} ${icon('arrow')}</a>

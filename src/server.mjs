@@ -62,6 +62,9 @@ db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=50
 if (!db.prepare('PRAGMA table_info(receipts)').all().some(({ name }) => name === 'equipment')) {
   db.exec("ALTER TABLE receipts ADD COLUMN equipment TEXT NOT NULL DEFAULT 'own'; ALTER TABLE receipts ADD COLUMN equipment_amount INTEGER NOT NULL DEFAULT 0");
 }
+if (!db.prepare('PRAGMA table_info(receipts)').all().some(({ name }) => name === 'first_month_discount')) {
+  db.exec('ALTER TABLE receipts ADD COLUMN first_month_discount INTEGER NOT NULL DEFAULT 0');
+}
 if (!db.prepare('PRAGMA table_info(menu_overrides)').all().some(({ name }) => name === 'recommended')) {
   db.exec('ALTER TABLE menu_overrides ADD COLUMN recommended INTEGER NOT NULL DEFAULT 0 CHECK(recommended IN (0,1))');
 }
@@ -129,6 +132,9 @@ function merchant(req) {
   const row = token && db.prepare('SELECT stores.* FROM operators JOIN stores ON stores.id=operators.store_id WHERE operators.token_hash=? AND operators.expires>?').get(hash(token), now());
   if (!row) throw new AppError(401, '체험 계정을 먼저 만들어 주세요.', 'unauthorized');
   return row;
+}
+function eligibleForKitOffer(storeId) {
+  return !db.prepare("SELECT 1 FROM receipts WHERE store_id=? AND equipment='kit' LIMIT 1").get(storeId);
 }
 function kiosk(req) {
   const token = cookieValue(req, 'ok_kiosk');
@@ -234,7 +240,10 @@ async function handle(req, res) {
         setCookie(res, 'ok_merchant', token, 7 * 86400);
         return json(res, 201, { store_id: storeId, name: preset.name, demo: true });
       }
-      if (method === 'GET' && path === '/api/merchant/me') return json(res, 200, { store: merchant(req) });
+      if (method === 'GET' && path === '/api/merchant/me') {
+        const store = merchant(req);
+        return json(res, 200, { store, kit_offer_eligible: eligibleForKitOffer(store.id) });
+      }
       if (method === 'POST' && path === '/api/auth/logout') {
         const token = cookieValue(req, 'ok_merchant');
         if (token) db.prepare('DELETE FROM operators WHERE token_hash=?').run(hash(token));
@@ -256,9 +265,13 @@ async function handle(req, res) {
             if (receipt.plan !== plan.id || receipt.equipment !== equipment.id) throw new AppError(409, '이미 저장된 견적과 선택한 내용이 달라요. 견적을 다시 열어 주세요.');
             status = 200;
           } else {
+            const discount = equipment.id === 'kit' && eligibleForKitOffer(store.id) ? plan.kitIntroDiscount : 0;
+            if (body.expected_discount !== undefined && body.expected_discount !== discount) {
+              throw new AppError(409, '첫 달 할인 적용 여부가 바뀌었어요. 새 견적을 확인해 주세요.', 'kit_offer_changed');
+            }
             db.prepare('UPDATE stores SET plan=? WHERE id=?').run(plan.id, store.id);
-            receipt = db.prepare('INSERT INTO receipts(id,store_id,plan,amount,equipment,equipment_amount,created) VALUES (?,?,?,?,?,?,?) RETURNING *')
-              .get(id, store.id, plan.id, plan.price, equipment.id, equipment.price, now());
+            receipt = db.prepare('INSERT INTO receipts(id,store_id,plan,amount,equipment,equipment_amount,first_month_discount,created) VALUES (?,?,?,?,?,?,?,?) RETURNING *')
+              .get(id, store.id, plan.id, plan.price, equipment.id, equipment.price, discount, now());
             status = 201;
           }
           db.exec('COMMIT');
@@ -274,7 +287,7 @@ async function handle(req, res) {
         const store = merchant(req);
         const orders = db.prepare('SELECT id,number,lines,total,status,created FROM orders WHERE store_id=? ORDER BY created DESC LIMIT 30').all(store.id).map(parseOrder);
         const help = db.prepare("SELECT id,status,created FROM help_requests WHERE store_id=? AND status='waiting' ORDER BY created DESC LIMIT 20").all(store.id);
-        const latestQuote = db.prepare('SELECT plan,amount,equipment,equipment_amount,created FROM receipts WHERE store_id=? ORDER BY created DESC,rowid DESC LIMIT 1').get(store.id);
+        const latestQuote = db.prepare('SELECT plan,amount,equipment,equipment_amount,first_month_discount,created FROM receipts WHERE store_id=? ORDER BY created DESC,rowid DESC LIMIT 1').get(store.id);
         return json(res, 200, { store, orders, help, latestQuote, products: productsFor(store.id), kiosk_path: `/kiosk?store=${store.id}`, demo: true });
       }
       if (method === 'GET' && path === '/api/merchant/analytics') {

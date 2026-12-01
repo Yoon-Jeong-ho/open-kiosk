@@ -31,6 +31,8 @@ before(async () => {
   oldDb.exec(`
     CREATE TABLE menu_overrides(store_id TEXT NOT NULL, product_id TEXT NOT NULL, available INTEGER NOT NULL DEFAULT 1, price INTEGER NOT NULL, PRIMARY KEY(store_id, product_id));
     INSERT INTO menu_overrides(store_id,product_id,available,price) VALUES ('demo','lemon',0,4700);
+    CREATE TABLE receipts(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, plan TEXT NOT NULL, amount INTEGER NOT NULL, created INTEGER NOT NULL, equipment TEXT NOT NULL DEFAULT 'own', equipment_amount INTEGER NOT NULL DEFAULT 0);
+    INSERT INTO receipts VALUES ('old-kit','demo','plus',59000,1,'kit',748000);
   `);
   oldDb.close();
   child = spawn(process.execPath, ['src/server.mjs'], { env: { ...process.env, PORT: String(port), OPEN_KIOSK_AI_DISABLED: '1', OPEN_KIOSK_HOST: '127.0.0.1', OPEN_KIOSK_DATA_DIR: tempDir }, stdio: ['ignore', 'ignore', 'ignore'] });
@@ -57,6 +59,10 @@ test('merchant signup accepts only synthetic store presets and creates an HttpOn
   const result = await call('/api/auth/demo', 'POST', { preset: 'garden', demo_acknowledged: true });
   assert.equal(result.status, 201); assert.match(result.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
   assert.equal((await call('/api/merchant/me')).data.store.name, '가든 커피');
+  const quote = await call('/api/subscription/demo', 'POST', { plan: 'essential', equipment: 'kit', idempotency_key: randomUUID(), demo_acknowledged: true });
+  assert.equal(quote.data.amount, 29000);
+  assert.equal(quote.data.first_month_discount, 14500);
+  assert.equal(quote.data.amount - quote.data.first_month_discount + quote.data.equipment_amount, 762500);
 });
 test('subscription changes only the virtual merchant plan and is idempotent', async () => {
   const call = client(); await signup(call);
@@ -65,16 +71,19 @@ test('subscription changes only the virtual merchant plan and is idempotent', as
   assert.equal(a.status, 201); assert.equal(b.status, 200); assert.equal(a.data.charged, false);
   assert.equal(a.data.amount, 59000); assert.equal((await call('/api/merchant/me')).data.store.plan, 'plus');
   assert.equal(a.data.equipment, 'own');
+  assert.equal(a.data.first_month_discount, 0);
   assert.equal(b.data.equipment_amount, 0);
   assert.equal((await call('/api/subscription/demo', 'POST', { ...body, equipment: 'kit' })).status, 409);
   for (const equipment of [null, 'constructor', 'unlisted']) {
     assert.equal((await call('/api/subscription/demo', 'POST', { ...body, equipment })).status, 400);
   }
-  const kit = { ...body, equipment: 'kit', idempotency_key: randomUUID(), equipment_amount: 1 };
+  const kit = { ...body, equipment: 'kit', idempotency_key: randomUUID(), equipment_amount: 1, expected_discount: 29500 };
+  assert.equal((await call('/api/merchant/me')).data.kit_offer_eligible, true);
   const quote = await call('/api/subscription/demo', 'POST', kit);
   assert.equal(quote.status, 201);
   assert.equal(quote.data.equipment_amount, 748000);
-  assert.equal(quote.data.amount + quote.data.equipment_amount, 807000);
+  assert.equal(quote.data.first_month_discount, 29500);
+  assert.equal(quote.data.amount - quote.data.first_month_discount + quote.data.equipment_amount, 777500);
   const repeat = await call('/api/subscription/demo', 'POST', kit);
   assert.equal(repeat.status, 200);
   assert.deepEqual(repeat.data, quote.data);
@@ -82,6 +91,24 @@ test('subscription changes only the virtual merchant plan and is idempotent', as
   assert.equal(latestQuote.equipment, 'kit');
   assert.equal(latestQuote.amount, 59000);
   assert.equal(latestQuote.equipment_amount, 748000);
+  assert.equal(latestQuote.first_month_discount, 29500);
+  const next = { ...kit, idempotency_key: randomUUID() };
+  assert.equal((await call('/api/merchant/me')).data.kit_offer_eligible, false);
+  const stale = await call('/api/subscription/demo', 'POST', next);
+  assert.equal(stale.status, 409);
+  assert.equal(stale.data.code, 'kit_offer_changed');
+  await call('/api/subscription/cancel', 'POST', {});
+  const secondKit = await call('/api/subscription/demo', 'POST', { ...next, expected_discount: 0 });
+  assert.equal(secondKit.status, 201);
+  assert.equal(secondKit.data.first_month_discount, 0);
+});
+test('existing full-price kit receipts retain their first-month total after migration', () => {
+  const db = new DatabaseSync(join(tempDir, 'open-kiosk.sqlite'));
+  try {
+    const old = db.prepare("SELECT * FROM receipts WHERE id='old-kit'").get();
+    assert.equal(old.first_month_discount, 0);
+    assert.equal(old.amount - old.first_month_discount + old.equipment_amount, 807000);
+  } finally { db.close(); }
 });
 test('cart revisions prevent stale updates and all prices come from the menu', async () => {
   const call = client(); const initial = await bootstrap(call); const added = await add(call, initial);
