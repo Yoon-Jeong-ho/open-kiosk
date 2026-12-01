@@ -1,4 +1,4 @@
-import { quantityText } from './locale.js';
+import { languages, quantityText } from './locale.js';
 import { bindReports } from './reports.js';
 import { $, $$, api, e, won, icon, logo, toast, dialog, errorPanel, temp } from './ui.js';
 
@@ -29,12 +29,58 @@ export async function checkout(config, navigate, main) {
   try {
     const { store } = await api('/api/merchant/me');
     if (location.pathname !== '/checkout') return;
-    const plan = chosenPlan(config); const nonce = crypto.randomUUID();
-    main.innerHTML = `<section class="checkout-page section-width"><a href="/pricing" class="back-link">← 요금제로 돌아가기</a><div class="checkout-grid"><div><span class="step-overline">STEP 02 OF 02</span><h1>우리 매장의<br>가능성을 열어 볼까요?</h1><p class="prose-lead">${e(store.name)}의 서비스 구독 체험입니다.</p><div class="demo-notice">${icon('shield')}<div><strong>실제 결제는 일어나지 않아요.</strong><p>카드번호·계좌정보를 받지 않고 결제 완료 흐름만 보여드려요. 자동 갱신이나 실제 청구는 없습니다.</p></div></div><div class="checkout-method"><span class="virtual-card">${icon('card')}</span><div><b>프로젝트 체험 결제</b><small>DEMO PAYMENT · 결제수단 입력 없음</small></div><span class="round-check">${icon('check')}</span></div><p class="muted small">이 금액은 손님의 음료값이 아닌, 매장 운영자의 서비스 월 구독료를 가정한 값입니다.</p></div><form class="form-card checkout-summary" id="checkout-form"><div class="summary-heading"><span>구독 내용</span><span class="demo-tag">DEMO</span></div><h2>${e(plan.name)}</h2><p>${e(plan.description)}</p><dl><div><dt>체험 매장</dt><dd>${e(store.name)}</dd></div><div><dt>구독 주기</dt><dd>월간 · 가상 구독</dd></div><div><dt>가정한 월 이용료</dt><dd>${won(plan.price)}원</dd></div></dl><div class="summary-total"><span>지금 실제로 청구되는 금액</span><strong>0<span>원</span></strong></div><label class="check-field"><input type="checkbox" name="acknowledged" required><span>가상 구독 결제 데모이며, 실제 청구나 자동 결제가 없음을 확인했습니다.</span></label><p id="checkout-error" class="form-error" role="alert"></p><button class="btn btn-dark full-width" type="submit">구독 결제 데모 완료하기 ${icon('arrow')}</button><p class="form-footnote">완료하면 내 매장 운영 화면으로 이동합니다.</p></form></div></section>`;
-    $('#checkout-form').onsubmit = async (event) => {
-      event.preventDefault(); const btn = $('button[type=submit]', event.currentTarget); btn.disabled = true;
-      try { await api('/api/subscription/demo', { method: 'POST', body: { plan: plan.id, idempotency_key: nonce, demo_acknowledged: new FormData(event.currentTarget).has('acknowledged') } }); if (alive) { toast('구독 체험을 완료했어요. 실제 청구는 없습니다.'); navigate('/dashboard'); } }
-      catch (err) { if (alive) { $('#checkout-error').textContent = err.message; btn.disabled = false; } }
+    const plan = chosenPlan(config);
+    const nonce = crypto.randomUUID();
+    main.innerHTML = `<section class="checkout-page section-width">
+      <a href="/pricing" class="back-link">← 요금제 선택</a>
+      <div class="checkout-grid">
+        <div><span class="step-overline">STEP 02 OF 02</span><h1>매장 설치 견적</h1>
+          <p class="prose-lead">${e(store.name)}에서 사용할 장비를 선택하세요.</p>
+          <fieldset class="equipment-options" form="checkout-form"><legend>설치 방식</legend>
+            ${Object.values(config.equipmentOptions).map((option) => `<label>
+              <input type="radio" name="equipment" form="checkout-form" value="${e(option.id)}" ${option.id === 'own' ? 'checked' : ''}>
+              <span><strong>${e(option.name)}</strong><small>${e(option.description)}</small></span>
+              <b>${won(option.price)}원</b>
+            </label>`).join('')}
+          </fieldset>
+          <p class="muted small">장비·설치비는 첫 달에 한 번 반영됩니다. 모든 금액은 부가세 포함 가상 견적입니다.</p>
+        </div>
+        <form class="form-card checkout-summary" id="checkout-form">
+          <div class="summary-heading"><span>도입 견적</span><span class="demo-tag">DEMO</span></div>
+          <h2>${e(plan.name)}</h2><p>${e(store.name)}</p>
+          <dl aria-live="polite" aria-atomic="true">
+            <div><dt>월 구독료</dt><dd>${won(plan.price)}원</dd></div>
+            <div><dt>장비·설치비 (1회)</dt><dd id="equipment-price">0원</dd></div>
+            <div><dt>첫 달 합계</dt><dd id="first-month-total">${won(plan.price)}원</dd></div>
+            <div><dt>다음 달부터</dt><dd>월 ${won(plan.price)}원</dd></div>
+          </dl>
+          <div class="summary-total"><span>오늘 실제 청구</span><strong>0<span>원</span></strong></div>
+          <label class="check-field"><input type="checkbox" name="acknowledged" required><span>가상 구독이며, 실제 결제나 장비 발송이 없음을 확인했습니다.</span></label>
+          <p id="checkout-error" class="form-error" role="alert"></p>
+          <button class="btn btn-dark full-width" type="submit">견적 저장 및 구독 체험 ${icon('arrow')}</button>
+        </form>
+      </div></section>`;
+    const form = $('#checkout-form');
+    const options = $('.equipment-options');
+    options.onchange = () => {
+      const option = config.equipmentOptions[new FormData(form).get('equipment')];
+      $('#equipment-price').textContent = `${won(option.price)}원`;
+      $('#first-month-total').textContent = `${won(plan.price + option.price)}원`;
+    };
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const btn = $('button[type=submit]', form);
+      const data = new FormData(form);
+      btn.disabled = true;
+      options.disabled = true;
+      try {
+        await api('/api/subscription/demo', { method: 'POST', body: {
+          plan: plan.id, equipment: data.get('equipment'), idempotency_key: nonce, demo_acknowledged: data.has('acknowledged'),
+        } });
+        if (alive) { toast('매장 견적을 저장했어요.'); navigate('/dashboard?tab=subscription'); }
+      } catch (err) {
+        if (alive) { $('#checkout-error').textContent = err.message; btn.disabled = false; options.disabled = false; }
+      }
     };
   } catch (err) { if (err.status === 401) navigate(`/signup?plan=${chosenPlan(config).id}`); else main.innerHTML = errorPanel(err.message); }
   return () => { alive = false; };
@@ -86,7 +132,29 @@ export async function dashboard(config, navigate, main) {
               <span>추천 우선</span>
             </label>
             <button class="btn btn-outline btn-sm" type="submit" aria-label="${e(p.name)} 설정 저장">저장</button>
-          </form>`).join('')}</div>`;
+          </form>
+          <details class="merchant-menu-info"><summary>${e(p.name)} 원산지·재료 관리</summary>
+            <form data-info-form="${e(p.id)}">
+              <label>기록 언어 <select name="language">${languages.map((l) => `<option value="${l.id}" ${p.information?.[l.id] ? 'selected' : ''}>${e(l.label)}</option>`).join('')}</select></label>
+              <label>원산지 <input name="origin" maxlength="200" value="${e(Object.values(p.information || {})[0]?.origin || '')}" placeholder="예시: 햄의 돼지고기 · 국내산"></label>
+              <label>등록 재료 <input name="ingredients" maxlength="200" value="${e(Object.values(p.information || {})[0]?.ingredients || '')}" placeholder="예시: 빵, 햄, 치즈, 채소"></label>
+              <p>포장 표시나 납품 자료로 확인한 내용을 입력하세요. 빈 항목은 손님에게 직원 확인을 안내해요.</p>
+              <button type="submit" class="btn btn-outline btn-sm">정보 저장</button>
+              <small role="status" data-info-status>${p.information_updated ? e('최근 저장 ' + new Date(p.information_updated).toLocaleString('ko-KR')) : ''}</small>
+            </form>
+          </details>`).join('')}</div>`;
+      $$('[data-info-form]').forEach((form) => {
+        form.onsubmit = async (event) => {
+          event.preventDefault();
+          const values = new FormData(form), button = $('button[type=submit]', form), status = $('[data-info-status]', form);
+          button.disabled = true;
+          try {
+            const result = await api('/api/merchant/menu-information', { method: 'PATCH', body: { product_id: form.dataset.infoForm, language: values.get('language'), origin: values.get('origin'), ingredients: values.get('ingredients') } });
+            status.textContent = result.product.information_updated ? '최근 저장 ' + new Date(result.product.information_updated).toLocaleString('ko-KR') : '등록한 정보를 지웠어요.';
+          } catch (err) { status.textContent = err.message; }
+          finally { button.disabled = false; }
+        };
+      });
       $$('[data-menu-form]').forEach((form) => {
         form.onsubmit = async (event) => {
           event.preventDefault();
@@ -115,7 +183,20 @@ export async function dashboard(config, navigate, main) {
       cleanupReports = bindReports($('#dashboard-body'), data.kiosk_path);
     } else if (tab === 'subscription') {
       const plan = config.plans[data.store.plan];
-      $('#dashboard-body').innerHTML = `<article class="subscription-panel"><div class="subscription-icon">${icon('card')}</div><span class="demo-tag">가상 구독</span><h2>${plan ? e(plan.name) : '무료 체험 상태'}</h2><p>${plan ? `${won(plan.price)}원 / 월을 가정한 구독 데모입니다.` : '요금제를 선택하고 구독 과정을 체험해 보세요.'}</p><div class="subscription-zero"><span>실제 청구 금액</span><b>0원</b></div><div class="button-row"><a class="btn btn-dark" href="/pricing">${plan ? '요금제 변경 체험' : '요금제 체험하기'} ${icon('arrow')}</a>${plan ? '<button class="btn btn-outline" id="cancel-plan">가상 구독 해지</button>' : ''}</div><small>자동 갱신·실제 청구·환불 거래는 발생하지 않습니다.</small></article>`;
+      const quote = data.latestQuote;
+      const equipment = quote && config.equipmentOptions[quote.equipment];
+      $('#dashboard-body').innerHTML = `<article class="subscription-panel"><div class="subscription-icon">${icon('card')}</div>
+        <span class="demo-tag">가상 구독</span><h2>${plan ? e(plan.name) : '무료 체험 상태'}</h2>
+        <p>${plan ? `월 구독료 ${won(plan.price)}원 · 부가세 포함` : '요금제를 선택하고 설치 견적을 만들어 보세요.'}</p>
+        ${quote && equipment ? `<section class="saved-quote"><h3>최근 저장한 견적</h3>
+          <dl><div><dt>요금제</dt><dd>${e(config.plans[quote.plan].name)}</dd></div>
+            <div><dt>${e(equipment.name)} (1회)</dt><dd>${won(quote.equipment_amount)}원</dd></div>
+            <div><dt>첫 달 합계</dt><dd>${won(quote.amount + quote.equipment_amount)}원</dd></div>
+            <div><dt>다음 달부터</dt><dd>월 ${won(quote.amount)}원</dd></div></dl></section>` : ''}
+        <div class="subscription-zero"><span>실제 청구 금액</span><b>0원</b></div>
+        <div class="button-row"><a class="btn btn-dark" href="/pricing">${plan ? '요금제·장비 다시 선택' : '요금제 체험하기'} ${icon('arrow')}</a>
+          ${plan ? '<button class="btn btn-outline" id="cancel-plan">가상 구독 해지</button>' : ''}</div>
+        <small>교육용 체험이며 장비 발송과 자동 결제는 없습니다.</small></article>`;
       if ($('#cancel-plan')) $('#cancel-plan').onclick = async () => { try { await api('/api/subscription/cancel', { method: 'POST', body: {} }); toast('가상 구독을 해지했어요.'); navigate('/dashboard?tab=subscription', true); } catch (err) { toast(err.message); } };
     } else {
       $('#dashboard-body').innerHTML = `<article class="settings-panel"><h2>체험 계정 안내</h2><dl><div><dt>매장 이름</dt><dd>${e(data.store.name)}</dd></div><div><dt>연결 방식</dt><dd>이 브라우저의 세션 쿠키</dd></div><div><dt>개인정보 입력</dt><dd>이름·이메일·전화번호·비밀번호 없음</dd></div><div><dt>만료</dt><dd>생성 후 7일, 이후 주기적으로 정리</dd></div></dl><a href="/privacy" class="under-link">데이터 안내 보기 ${icon('diagonal')}</a></article><article class="settings-panel danger-panel"><h2>체험 데이터 삭제</h2><p>내 가상 매장의 주문·메뉴 설정·구독 데모 내역과 계정이 삭제됩니다.</p><button class="btn btn-outline" id="delete-account">내 체험 매장 삭제하기</button></article>`;

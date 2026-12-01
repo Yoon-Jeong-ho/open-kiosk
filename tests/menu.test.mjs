@@ -1,3 +1,4 @@
+import { menuQuestion } from '../public/js/menu-information.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { catalog } from '../src/catalog.mjs';
@@ -96,4 +97,10 @@ test('budgets are checked against real menu prices and allergy safety is not inf
 });
 test('all new food names and quantity units work in every supported language', () => {
   for(const language of languages) for(const food of menu.filter((p)=>p.unit==='item')) { assert.notEqual(productName(food,language.id),food.id); assert.ok(quantityText(1,food,language.id).length>1); }
+});
+
+test('preparation and syrup orders continue through the order handler', () => {
+  for (const order of ['시럽 들어간 라테 주세요', '헤이즐넛 시럽 넣어줘', '햄치즈 샌드위치 하나 담아줘', 'please add syrup to my latte']) {
+    assert.equal(menuQuestion(order, []), null);
+  }
 });

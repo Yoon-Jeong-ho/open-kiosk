@@ -1,6 +1,7 @@
 import { $, $$, api, e, icon, drinkArt, dialog, errorPanel } from './ui.js';
 import { languages, tr, productName, priceText, addonName, quantityText } from './locale.js';
 import { parseMenuNavigation, isRecommendationRequest } from './menu-intent.js';
+import { menuQuestion } from './menu-information.js';
 import { executeVoiceAudio } from './voice-flow.js';
 import { normalizePreferences, applyPresentation, parsePresentationCommand } from './presentation.js';
 import { openHandsFree } from './hands-free.js';
@@ -10,6 +11,7 @@ export async function kioskPage(main) {
   let alive = true, busy = false, state, category = 'all', menuRevision = 0, micPending = false, uiRevision = 0;
   let handsFree, voicePaused = false, speaking = false, speechVersion = 0, speechTimer, speechStartTimer, speechUtterance, guidanceAbort, guidanceAudio, guidanceUrl, speechResumeTimer, speechDialog, resumeAfter = 0, turns = [], failures = 0;
   const dialogActions = new WeakMap();
+  let informationFollowup = null;
   const controller = new AbortController();
   const params = new URLSearchParams(location.search);
   const menuDemo = params.get('demo') === 'menu';
@@ -195,10 +197,21 @@ export async function kioskPage(main) {
     refreshHandsFree();
   };
   const chooseProduct = (product) => {
-    turns = [];
+    turns = []; informationFollowup = null;
     const needsTemp = product.temperatures.length > 0;
     let selected = product.temperatures.length === 1 ? product.temperatures[0] : null; let q = 1; let selectedAddons = [];
     const d = modal(`<div class="product-modal-art" style="--product-bg:${e(product.color)}" aria-hidden="true">${drinkArt(product)}</div><div class="product-modal-title"><h2>${e(name(product))}</h2><b>${e(money(product.price))}</b></div>${needsTemp ? `<fieldset class="temperature-options"><legend>${e(t('chooseTemp'))}</legend>${product.temperatures.map((v) => `<label><input type="radio" name="temperature" value="${v}" ${selected === v ? 'checked' : ''}><span>${v === 'hot' ? '☀' : '❄'} ${e(temperature(v))}</span></label>`).join('')}</fieldset>` : ''}${addonControls(product)}<div class="product-quantity"><b>${e(t('quantity'))}</b><div class="quantity-control"><button id="quantity-minus" aria-label="${e(t('less'))}">${icon('minus')}</button><span id="quantity-value">1</span><button id="quantity-plus" aria-label="${e(t('more'))}">${icon('plus')}</button></div></div><button id="add-to-cart" class="btn btn-dark full-width" disabled></button>`, 'product-modal');
+    $('.product-modal-title', d).insertAdjacentHTML('afterend', `<button class="menu-info-toggle" type="button" aria-expanded="false" aria-controls="product-info-answer">${e(t('menuInformation'))}</button><p class="menu-info-answer" id="product-info-answer" role="status" hidden></p>`);
+    const infoButton = $('.menu-info-toggle', d);
+    infoButton.onclick = async () => {
+      const answer = $('#product-info-answer', d);
+      if (!answer.hidden) { answer.hidden = true; infoButton.setAttribute('aria-expanded', 'false'); return; }
+      if (busy) return;
+      setBusy(true); infoButton.disabled = true;
+      try { await lookupInformation(name(product) + ' ' + t('menuInformation'), d); }
+      catch (err) { await fail(err); if (d.open) { answer.textContent = lastReply; answer.hidden = false; infoButton.setAttribute('aria-expanded', 'true'); } }
+      finally { if (alive) setBusy(false); infoButton.disabled = false; }
+    };
     const update = () => { $('#quantity-value', d).textContent = q; $('#quantity-minus', d).disabled = q === 1; $('#quantity-plus', d).disabled = q === 20; $('#add-to-cart', d).disabled = needsTemp && !selected; $('#add-to-cart', d).textContent = !needsTemp || selected ? t('add', { quantity: countText(q, product), price: money(q * (product.price + (product.addons || []).filter((a) => selectedAddons.includes(a.id)).reduce((n, a) => n + a.price, 0))) }) : t('chooseTemp'); };
     $$('input[name=temperature]', d).forEach((r) => r.onchange = () => { selected = r.value; update(); });
     $$('input[name=addon]', d).forEach((c) => c.onchange = () => { selectedAddons = $$('input[name=addon]:checked', d).map((el) => el.value); update(); });
@@ -288,9 +301,27 @@ export async function kioskPage(main) {
     dialogActions.set(d, { review: true, needsConfirmation: readReview, accept: () => { if (!$('#confirm-order', d).disabled) $('#confirm-order', d).click(); } });
     readReview(); refreshHandsFree();
   };
+  const lookupInformation = async (text, open) => {
+    const next = await api('/api/kiosk/interpret', { method: 'POST', body: { text, language: prefs.language, information_followup: informationFollowup, revision: state.revision }, signal: controller.signal });
+    if (!alive) return;
+    informationFollowup = next.information_followup || null;
+    turns = [];
+    if (state.revision <= next.revision) acceptState(next);
+    if (open?.open) {
+      let answer = $('.menu-info-answer', open);
+      if (!answer) {
+        answer = document.createElement('p'); answer.className = 'menu-info-answer'; answer.setAttribute('role', 'status'); open.append(answer);
+      }
+      answer.hidden = false; answer.textContent = next.reply;
+      $('.menu-info-toggle', open)?.setAttribute('aria-expanded', 'true');
+    }
+    status(next.reply);
+  };
   const interpretRequest = async (text) => {
     const detected = utteranceLanguage(text, prefs.language);
     if (detected !== prefs.language) applyUI({ language: detected }, false);
+    if (menuQuestion(text, state.products, informationFollowup)) return lookupInformation(text, $('dialog[open]'));
+    informationFollowup = null;
     const control = conversationCommand(text);
     if (control?.type === 'pause') { voicePaused = true; refreshHandsFree(); status(t('voicePaused')); return; }
     if (control?.type === 'read_on' || control?.type === 'read_off') { prefs.read = control.type === 'read_on'; preferences(); if (prefs.read) speak(lastReply, true); else { cancelSpeech(); refreshHandsFree(); } return; }

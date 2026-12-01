@@ -6,10 +6,14 @@ import { resolve, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { catalog, plans, presets } from './catalog.mjs';
+import { catalog, plans, presets, equipmentOptions } from './catalog.mjs';
 import { AppError, applyOperations, cartForDisplay, pricedCart } from './cart.mjs';
 import { generateMerchantReport, interpret, transcribe, synthesize } from './ai.mjs';
 import { resolveOrderRequest } from './order-intent.mjs';
+import { demonstrationInformation } from './menu-information.mjs';
+import { menuQuestion, informationReply } from '../public/js/menu-information.js';
+import { isLanguage } from '../public/js/locale.js';
+import { utteranceLanguage } from '../public/js/conversation.js';
 import { validateRecommendations } from './recommendations.mjs';
 import { checkRecommendationChoice, closeRecommendations, issueRecommendations, recordRecommendationAdd, recordRecommendationDisplay } from './recommendation-events.mjs';
 import { aggregateMerchantAnalytics, analyticsRange, evidenceFor } from './merchant-analytics.mjs';
@@ -31,6 +35,11 @@ db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=50
   CREATE TABLE IF NOT EXISTS operators(token_hash TEXT PRIMARY KEY, store_id TEXT NOT NULL, expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS kiosks(token_hash TEXT PRIMARY KEY, store_id TEXT NOT NULL, cart TEXT NOT NULL DEFAULT '[]', revision INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS menu_overrides(store_id TEXT NOT NULL, product_id TEXT NOT NULL, available INTEGER NOT NULL DEFAULT 1, price INTEGER NOT NULL, recommended INTEGER NOT NULL DEFAULT 0 CHECK(recommended IN (0,1)), PRIMARY KEY(store_id, product_id));
+  CREATE TABLE IF NOT EXISTS menu_information(
+    store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE, product_id TEXT NOT NULL,
+    language TEXT NOT NULL, origin TEXT NOT NULL, ingredients TEXT NOT NULL, updated_at INTEGER NOT NULL,
+    PRIMARY KEY(store_id,product_id)
+  );
   CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, number INTEGER NOT NULL, lines TEXT NOT NULL, total INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'received', kiosk_hash TEXT NOT NULL, revision INTEGER NOT NULL, created INTEGER NOT NULL, UNIQUE(kiosk_hash,revision));
   CREATE TABLE IF NOT EXISTS help_requests(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, kiosk_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'waiting', created INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, plan TEXT NOT NULL, amount INTEGER NOT NULL, created INTEGER NOT NULL);
@@ -50,6 +59,9 @@ db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=50
     PRIMARY KEY(store_id,period)
   );
 `);
+if (!db.prepare('PRAGMA table_info(receipts)').all().some(({ name }) => name === 'equipment')) {
+  db.exec("ALTER TABLE receipts ADD COLUMN equipment TEXT NOT NULL DEFAULT 'own'; ALTER TABLE receipts ADD COLUMN equipment_amount INTEGER NOT NULL DEFAULT 0");
+}
 if (!db.prepare('PRAGMA table_info(menu_overrides)').all().some(({ name }) => name === 'recommended')) {
   db.exec('ALTER TABLE menu_overrides ADD COLUMN recommended INTEGER NOT NULL DEFAULT 0 CHECK(recommended IN (0,1))');
 }
@@ -104,9 +116,12 @@ async function readBody(req, max = 12000, raw = false) {
 }
 function productsFor(storeId) {
   const overrides = db.prepare('SELECT * FROM menu_overrides WHERE store_id=?').all(storeId);
+  const facts = db.prepare('SELECT product_id,language,origin,ingredients,updated_at FROM menu_information WHERE store_id=?').all(storeId);
   return catalog.map((p) => {
     const override = overrides.find((row) => row.product_id === p.id);
-    return { ...p, available: override ? !!override.available : true, price: override?.price ?? p.price, recommended: override?.recommended === 1 };
+    const entry = facts.find((row) => row.product_id === p.id);
+    const information = entry ? { [entry.language]: { origin: entry.origin, ingredients: entry.ingredients } } : (storeId === 'demo' && demonstrationInformation[p.id]) || {};
+    return { ...p, information, information_updated: entry?.updated_at ?? null, available: override ? !!override.available : true, price: override?.price ?? p.price, recommended: override?.recommended === 1 };
   });
 }
 function merchant(req) {
@@ -203,7 +218,7 @@ async function handle(req, res) {
         if (req.headers['x-open-kiosk'] !== '1' || (origin && new URL(origin).host !== req.headers.host)) throw new AppError(403, '이 사이트에서 다시 시도해 주세요.', 'origin_rejected');
       }
       if (method === 'GET' && path === '/api/health') return json(res, 200, { ok: true, demo: true, ai_configured: !!key, version: '0.1.0' });
-      if (method === 'GET' && path === '/api/config') return json(res, 200, { plans, presets, ai_available: !!key });
+      if (method === 'GET' && path === '/api/config') return json(res, 200, { plans, presets, equipmentOptions, ai_available: !!key });
       if (method === 'POST' && path === '/api/auth/demo') {
         limit(`signup:${req.socket.remoteAddress}`, 15, 3600000);
         const body = await readBody(req);
@@ -229,16 +244,26 @@ async function handle(req, res) {
         const store = merchant(req); const body = await readBody(req);
         const plan = ['essential', 'plus'].includes(body.plan) ? plans[body.plan] : null;
         if (!plan || body.demo_acknowledged !== true || !/^[a-zA-Z0-9-]{16,80}$/.test(body.idempotency_key || '')) throw new AppError(400, '체험 요금제와 결제 안내를 확인해 주세요.');
+        const optionId = body.equipment === undefined ? 'own' : body.equipment;
+        if (typeof optionId !== 'string' || !Object.hasOwn(equipmentOptions, optionId)) throw new AppError(400, '장비 옵션을 다시 선택해 주세요.');
+        const equipment = equipmentOptions[optionId];
         const id = `${store.id}:${body.idempotency_key}`;
-        const existing = db.prepare('SELECT * FROM receipts WHERE id=?').get(id);
-        if (existing) return json(res, 200, { ...existing, demo: true, charged: false });
+        let receipt; let status;
         db.exec('BEGIN IMMEDIATE');
         try {
-          db.prepare('UPDATE stores SET plan=? WHERE id=?').run(plan.id, store.id);
-          db.prepare('INSERT INTO receipts(id,store_id,plan,amount,created) VALUES (?,?,?,?,?)').run(id, store.id, plan.id, plan.price, now());
+          receipt = db.prepare('SELECT * FROM receipts WHERE id=?').get(id);
+          if (receipt) {
+            if (receipt.plan !== plan.id || receipt.equipment !== equipment.id) throw new AppError(409, '이미 저장된 견적과 선택한 내용이 달라요. 견적을 다시 열어 주세요.');
+            status = 200;
+          } else {
+            db.prepare('UPDATE stores SET plan=? WHERE id=?').run(plan.id, store.id);
+            receipt = db.prepare('INSERT INTO receipts(id,store_id,plan,amount,equipment,equipment_amount,created) VALUES (?,?,?,?,?,?,?) RETURNING *')
+              .get(id, store.id, plan.id, plan.price, equipment.id, equipment.price, now());
+            status = 201;
+          }
           db.exec('COMMIT');
         } catch (e) { db.exec('ROLLBACK'); throw e; }
-        return json(res, 201, { plan: plan.id, amount: plan.price, demo: true, charged: false });
+        return json(res, status, { ...receipt, demo: true, charged: false });
       }
       if (method === 'POST' && path === '/api/subscription/cancel') {
         const store = merchant(req); await readBody(req);
@@ -249,7 +274,8 @@ async function handle(req, res) {
         const store = merchant(req);
         const orders = db.prepare('SELECT id,number,lines,total,status,created FROM orders WHERE store_id=? ORDER BY created DESC LIMIT 30').all(store.id).map(parseOrder);
         const help = db.prepare("SELECT id,status,created FROM help_requests WHERE store_id=? AND status='waiting' ORDER BY created DESC LIMIT 20").all(store.id);
-        return json(res, 200, { store, orders, help, products: productsFor(store.id), kiosk_path: `/kiosk?store=${store.id}`, demo: true });
+        const latestQuote = db.prepare('SELECT plan,amount,equipment,equipment_amount,created FROM receipts WHERE store_id=? ORDER BY created DESC,rowid DESC LIMIT 1').get(store.id);
+        return json(res, 200, { store, orders, help, latestQuote, products: productsFor(store.id), kiosk_path: `/kiosk?store=${store.id}`, demo: true });
       }
       if (method === 'GET' && path === '/api/merchant/analytics') {
         const store = merchant(req);
@@ -289,6 +315,22 @@ async function handle(req, res) {
           ON CONFLICT(store_id,period) DO UPDATE SET fingerprint=excluded.fingerprint,report=excluded.report,created=excluded.created
         `).run(store.id, period, fingerprint, JSON.stringify(result.report), created);
         return json(res, 201, { report: { ...result.report, created }, analytics });
+      }
+      if (method === 'PATCH' && path === '/api/merchant/menu-information') {
+        const store = merchant(req); const body = await readBody(req);
+        if (!catalog.some((p) => p.id === body.product_id) || !isLanguage(body.language)) throw new AppError(400, '메뉴와 입력 언어를 확인해 주세요.');
+        if ([body.origin, body.ingredients].some((v) => typeof v !== 'string' || v.length > 200 || /[\u0000-\u001f\u007f]/u.test(v))) {
+          throw new AppError(400, '원산지와 재료는 각각 200자 이내의 한 줄로 작성해 주세요.');
+        }
+        const origin = body.origin.trim(), ingredients = body.ingredients.trim();
+        if (!origin && !ingredients) {
+          db.prepare('DELETE FROM menu_information WHERE store_id=? AND product_id=?').run(store.id, body.product_id);
+        } else {
+          db.prepare(`INSERT INTO menu_information(store_id,product_id,language,origin,ingredients,updated_at) VALUES(?,?,?,?,?,?)
+            ON CONFLICT(store_id,product_id) DO UPDATE SET language=excluded.language,origin=excluded.origin,ingredients=excluded.ingredients,updated_at=excluded.updated_at`)
+            .run(store.id, body.product_id, body.language, origin, ingredients, now());
+        }
+        return json(res, 200, { product: productsFor(store.id).find((p) => p.id === body.product_id) });
       }
       if (method === 'PATCH' && path === '/api/merchant/menu') {
         const store = merchant(req); const body = await readBody(req);
@@ -361,6 +403,12 @@ async function handle(req, res) {
         const row = kiosk(req); const body = await readBody(req); checkRevision(row, body.revision);
         if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 500) throw new AppError(400, '주문을 500자 이내로 입력해 주세요.');
         const cart = JSON.parse(row.cart), products = productsFor(row.store_id);
+        const info = menuQuestion(body.text, products, body.information_followup);
+        if (info) {
+          const language = utteranceLanguage(body.text, isLanguage(body.language) ? body.language : 'ko');
+          const answer = informationReply(info, language, row.store_id === 'demo');
+          return json(res, 200, { ...state(row), reply: answer.reply, information_followup: answer.pending, changed: false, source: 'store_information' });
+        }
         const direct = resolveOrderRequest({ text: body.text, cart, products, language: body.language });
         if (direct) {
           const changed = direct.operations.length > 0;
@@ -430,7 +478,7 @@ async function handle(req, res) {
     if (!['GET', 'HEAD'].includes(method)) throw new AppError(405, '지원하지 않는 요청이에요.');
     const pages = ['/', '/pricing', '/signup', '/checkout', '/dashboard', '/kiosk', '/tour', '/privacy', '/accessibility'];
     let relative = pages.includes(path) ? 'index.html' : decodeURIComponent(path).replace(/^\//, '');
-    if (!/^(index\.html|favicon\.svg|style\.css|kiosk\.css|js\/[a-z-]+\.js|media\/voice-order-demo\.(mp4|jpg|vtt)|media\/voice-sample-0[1-4]\.mp3|media\/menu-sample-0[1-3]\.mp3)$/.test(relative)) throw new AppError(404, '페이지를 찾지 못했어요.');
+    if (!/^(index\.html|favicon\.svg|style\.css|kiosk\.css|menu-information\.css|js\/[a-z-]+\.js|media\/voice-order-demo\.(mp4|jpg|vtt)|media\/voice-sample-0[1-4]\.mp3|media\/menu-sample-0[1-3]\.mp3)$/.test(relative)) throw new AppError(404, '페이지를 찾지 못했어요.');
     const file = join(publicDir, relative);
     if (relative === 'media/voice-order-demo.mp4') {
       const { size } = await stat(file); let start = 0, end = size - 1;

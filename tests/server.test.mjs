@@ -64,6 +64,24 @@ test('subscription changes only the virtual merchant plan and is idempotent', as
   const a = await call('/api/subscription/demo', 'POST', body); const b = await call('/api/subscription/demo', 'POST', body);
   assert.equal(a.status, 201); assert.equal(b.status, 200); assert.equal(a.data.charged, false);
   assert.equal(a.data.amount, 59000); assert.equal((await call('/api/merchant/me')).data.store.plan, 'plus');
+  assert.equal(a.data.equipment, 'own');
+  assert.equal(b.data.equipment_amount, 0);
+  assert.equal((await call('/api/subscription/demo', 'POST', { ...body, equipment: 'kit' })).status, 409);
+  for (const equipment of [null, 'constructor', 'unlisted']) {
+    assert.equal((await call('/api/subscription/demo', 'POST', { ...body, equipment })).status, 400);
+  }
+  const kit = { ...body, equipment: 'kit', idempotency_key: randomUUID(), equipment_amount: 1 };
+  const quote = await call('/api/subscription/demo', 'POST', kit);
+  assert.equal(quote.status, 201);
+  assert.equal(quote.data.equipment_amount, 748000);
+  assert.equal(quote.data.amount + quote.data.equipment_amount, 807000);
+  const repeat = await call('/api/subscription/demo', 'POST', kit);
+  assert.equal(repeat.status, 200);
+  assert.deepEqual(repeat.data, quote.data);
+  const { latestQuote } = (await call('/api/merchant/dashboard')).data;
+  assert.equal(latestQuote.equipment, 'kit');
+  assert.equal(latestQuote.amount, 59000);
+  assert.equal(latestQuote.equipment_amount, 748000);
 });
 test('cart revisions prevent stale updates and all prices come from the menu', async () => {
   const call = client(); const initial = await bootstrap(call); const added = await add(call, initial);
@@ -180,7 +198,7 @@ test('existing price and stock overrides survive the recommendation settings mig
   const lemon = products.find((p) => p.id === 'lemon');
   assert.deepEqual([lemon.price, lemon.available, lemon.recommended], [4700, false, false]);
 });
-test('merchant recommendation preferences are validated, editable, and isolated by store', async () => {
+test('merchant menu settings are validated, editable, and isolated by store', async (t) => {
   const owner = client();
   const other = client();
   const customer = client();
@@ -201,6 +219,30 @@ test('merchant recommendation preferences are validated, editable, and isolated 
   assert.deepEqual([hidden.price, hidden.available, hidden.recommended], [7000, false, true]);
   assert.equal(toast((await setMenu(owner, { recommended: false })).data).recommended, false);
   assert.equal(toast((await customer('/api/kiosk/state')).data).recommended, false);
+
+  await t.test('store-entered menu facts are scoped, served fresh, and never modify the cart', async () => {
+    const { data: cart } = await add(customer, await bootstrap(customer, store_id));
+    const write = (call, origin, ingredients = '') => call('/api/merchant/menu-information', 'PATCH', { product_id: 'toast', language: 'ko', origin, ingredients });
+    const ask = (text, language = 'ko') => customer('/api/kiosk/interpret', 'POST', { text, language, revision: cart.revision });
+    assert.equal((await write(customer, '달걀 · 국내산')).status, 401);
+    assert.equal((await write(owner, 'x'.repeat(201))).status, 400);
+    assert.match((await ask('에그 토스트 원산지는요?')).data.reply, /직원/);
+    assert.equal((await write(owner, '달걀 · 국내산', '빵, 달걀, 채소')).status, 200);
+    const { data: answer } = await ask('에그 토스트 재료와 원산지를 알려줘');
+    assert.equal(answer.source, 'store_information');
+    assert.match(answer.reply, /달걀 · 국내산/);
+    assert.match(answer.reply, /빵, 달걀, 채소/);
+    assert.deepEqual(answer.cart, cart.cart);
+    assert.equal(answer.revision, cart.revision);
+    assert.equal(answer.total, cart.total);
+    assert.deepEqual(toast((await other('/api/merchant/dashboard')).data).information, {});
+    assert.match((await ask('Where is the egg toast from?', 'en')).data.reply, /original store entry/);
+    await write(owner, '달걀 · 미국산');
+    assert.match((await ask('에그 토스트 원산지')).data.reply, /미국산/);
+    await write(owner, '');
+    assert.match((await ask('에그 토스트 원산지')).data.reply, /직원/);
+  });
+
 });
 test('merchant analytics attributes a recommendation only when all of its added units survive confirmation', async () => {
   const owner = client();
@@ -424,4 +466,28 @@ test('a selected coffee and brunch set is added atomically at server prices and 
   assert.equal(bad.status,400); assert.deepEqual((await customer('/api/kiosk/state')).data.cart,state.cart);
   assert.equal((await customer('/api/kiosk/confirm','POST',{revision:state.revision,total:10000,confirmed:true})).status,201);
   const order=(await owner('/api/merchant/dashboard')).data.orders[0]; assert.equal(order.total,10000); assert.equal(order.lines.find((l)=>l.product_id==='sandwich').unit,'item');
+});
+
+test('public menu answers use sample records, resolve menu-name followups, and route safety questions to staff', async () => {
+  const call = client(), initial = await bootstrap(call);
+  const ask = async (text, information_followup) => {
+    const result = await call('/api/kiosk/interpret', 'POST', { text, language: 'ko', revision: initial.revision, information_followup });
+    assert.equal(result.status, 200);
+    assert.equal(result.data.changed, false);
+    assert.deepEqual(result.data.cart, initial.cart);
+    return result.data;
+  };
+  const pending = (await ask('원산지가 어디예요?')).information_followup;
+  assert.equal(pending, 'origin');
+  assert.match((await ask('햄치즈 샌드위치요', pending)).reply, /체험 매장의 예시.*햄의 돼지고기 · 국내산/);
+  assert.match((await ask('샌드위치에 들어간 돼지고기는 어디산이에요?')).reply, /햄의 돼지고기 · 국내산/);
+  assert.match((await ask('치킨 샌드위치 원산지 알려줘')).reply, /어떤 메뉴/);
+  assert.match((await ask('샌드위치 원산지 알려주고 하나 담아줘')).reply, /국내산.*따로 말씀/);
+  assert.match((await ask('where are the beans in the Americano from?')).reply, /Brazil/);
+  assert.match((await ask('アメリカーノの産地は？')).reply, /ブラジル/);
+  assert.match((await ask('美式咖啡的产地在哪里？')).reply, /巴西/);
+  assert.match((await ask('디카페인 아메리카노 원산지는요?')).reply, /직원/);
+  assert.match((await ask('아메리카노와 햄치즈 샌드위치 원산지는?')).reply, /어떤 메뉴/);
+  assert.match((await ask('햄치즈 샌드위치 알레르기 있어도 안전해?')).reply, /교차 접촉.*직원/);
+  assert.equal((await call('/menu-information.css')).status, 200);
 });

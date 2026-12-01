@@ -5,6 +5,16 @@ export const languages = [
   { id: 'zh', label: '中文', flag: '🇨🇳', speech: 'zh-CN' },
 ];
 const messages = {
+  menuInformation: ['원산지·재료 보기', 'Origins and ingredients', '産地・原材料を見る', '查看产地和配料'],
+  originLabel: ['원산지', 'Origin', '産地', '产地'],
+  ingredientsLabel: ['등록 재료', 'Listed ingredients', '登録原材料', '已登记配料'],
+  infoExample: ['체험 매장의 예시 정보예요.', 'These are example store records.', '体験店舗のサンプル情報です。', '这些是体验门店的示例信息。'],
+  infoValue: ['{field} 기록은 다음과 같아요. {value}.', '{field} on record. {value}.', '店舗の{field}記録。{value}。', '门店登记的{field}。{value}。'],
+  infoMissing: ['이 메뉴의 {field} 정보가 없어요. 직원에게 확인해 주세요.', 'This store has no {field} record for this item. Please ask staff.', 'この商品の{field}情報は未登録です。スタッフにご確認ください。', '门店尚未登记这款商品的{field}，请向店员确认。'],
+  infoOriginal: ['매장이 등록한 {language} 원문이에요.', 'The original store entry is in {language}.', '店舗が入力した原文の言語は{language}です。', '以上是门店用{language}登记的原文。'],
+  infoOrderSeparately: ['주문할 메뉴는 따로 말씀해 주세요.', 'Please say the order separately.', '注文内容は別にお話しください。', '请另行说出要点的商品。'],
+  infoWhich: ['어떤 메뉴인가요? 메뉴 이름을 하나 말씀해 주세요.', 'Which menu item? Please name one item.', 'どの商品ですか。一つの商品名をお話しください。', '您问的是哪款商品？请说一个商品名称。'],
+  infoAllergy: ['알레르기와 교차 접촉 가능성은 직원에게 확인해 주세요. 화면의 직원 도움 버튼으로 요청할 수 있어요.', 'Please ask staff about allergens and cross-contact. Use the Staff help button to request assistance.', 'アレルギーや交差接触の可能性はスタッフにご確認ください。画面のスタッフ呼び出しボタンを利用できます。', '过敏原及交叉接触风险请向店员确认。可使用屏幕上的呼叫店员按钮。'],
   preparingMic: ['마이크 권한을 확인하고 있어요', 'Checking microphone access', 'マイクの許可を確認しています', '正在检查麦克风权限'],
   autoListening: ['말씀을 기다리고 있어요', 'Ready when you speak', 'お話をお待ちしています', '随时可以说话'],
   pauseVoice: ['대화 쉬기', 'Pause voice', '音声を一時停止', '暂停语音'],

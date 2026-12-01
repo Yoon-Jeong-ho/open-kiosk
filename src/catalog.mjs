@@ -3,6 +3,11 @@ export const plans = {
   plus: { id: 'plus', name: 'Plus', price: 59000, description: '운영 흐름까지 한곳에서' },
 };
 
+export const equipmentOptions = {
+  own: { id: 'own', name: '보유 기기 사용', price: 0, description: '매장의 태블릿이나 노트북에서 시작해요.' },
+  kit: { id: 'kit', name: '장비·설치 키트', price: 748000, description: '11인치 태블릿, 고정 거치대, 외장 마이크, 전원과 초기 설치' },
+};
+
 export const presets = [
   { id: 'garden', name: '가든 커피', subtitle: '초록빛 동네 카페' },
   { id: 'campus', name: '캠퍼스 브루', subtitle: '함께 쉬어가는 학교 카페' },
