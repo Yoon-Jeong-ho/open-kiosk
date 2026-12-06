@@ -105,3 +105,4 @@
 .kitchen-note-form{display:grid;gap:12px;font-size:calc(14px * var(--text-scale))}
 .kitchen-note-form label{font-weight:650}
 .kitchen-note-form input{width:100%;min-height:48px;border:1px solid #ccd6c0;border-radius:8px;padding:9px 11px}
+.pay-instruction{font-size:15px;line-height:1.8;margin:0 0 8px}.pay-instruction b{font-size:24px}

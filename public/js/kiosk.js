@@ -289,9 +289,12 @@ export async function kioskPage(main) {
         const result = await api('/api/kiosk/confirm', { method: 'POST', body: { revision: review.revision, total: review.total, confirmed: true } });
         if (!alive) { d.close(); return; }
         acceptState(await api('/api/kiosk/state')); d.close();
-        const success = modal(`<div class="success-order"><span class="success-seal">${icon('check')}</span><h2>${e(t('doneTitle'))}</h2><span class="order-ticket"><small>${e(t('orderNumber'))}</small><strong>${String(result.order.number).padStart(3, '0')}</strong><span>${e(review.store.name)}</span></span><p class="form-footnote">${e(money(result.order.total))} · ${e(t('demo'))}</p><button class="btn btn-dark full-width" id="new-order">${e(t('newOrder'))} ${icon('arrow')}</button></div>`);
+        // Counter payment: the ticket shows and reads out the number and amount to pay; the kitchen gets it once staff confirm payment.
+        const atCounter = result.order.payment === 'counter';
+        const payMessage = atCounter ? t('payAtCounter', { number: result.order.number, total: money(result.order.total) }) : t('payLater', { number: result.order.number });
+        const success = modal(`<div class="success-order"><span class="success-seal">${icon('check')}</span><h2>${e(t(atCounter ? 'payTitle' : 'doneTitle'))}</h2><span class="order-ticket"><small>${e(t('orderNumber'))}</small><strong>${String(result.order.number).padStart(3, '0')}</strong><span>${e(review.store.name)}</span></span><p class="pay-instruction"><b>${e(money(result.order.total))}</b><br>${e(payMessage)}</p>${atCounter ? `<p class="form-footnote">${e(t('payWindow', { minutes: result.payment_window_minutes || 15 }))}</p>` : ''}<p class="form-footnote">${e(t('demo'))}</p><button class="btn btn-dark full-width" id="new-order">${e(t('newOrder'))} ${icon('arrow')}</button></div>`);
         turns = []; voicePaused = true; handsFree?.stop(); handsFree = null;
-        $('#new-order', success).onclick = () => { success.close(); startVoice(); }; status(t('orderReceived', { number: result.order.number }));
+        $('#new-order', success).onclick = () => { success.close(); startVoice(); }; status(payMessage);
       } catch (err) {
         if (d.isConnected) { $('#confirm-error', d).textContent = prefs.language === 'ko' ? err.message : t('errorStale'); btn.disabled = false; }
         await fail(err); if (err.status === 409 && d.isConnected) { btn.disabled = true; $('#return-to-order', d).focus(); }
