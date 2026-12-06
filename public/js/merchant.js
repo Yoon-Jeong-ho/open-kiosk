@@ -40,6 +40,7 @@ export function login() {
     <p id="login-error" class="form-error" role="alert"></p>
     <button class="btn btn-dark full-width" type="submit">${register ? '매장 계정 만들기' : '로그인'} ${icon('arrow')}</button>
     <p class="form-footnote">${register ? '이미 계정이 있나요? <a href="/login">로그인</a>' : '처음이신가요? <a href="/login?mode=register">매장 계정 만들기</a> · <a href="/signup">가상 매장 체험</a>'}</p>
+    ${register ? '' : '<p class="form-footnote staff-device-links"><b>직원이신가요?</b> 로그인 없이 사장님이 준 6자리 코드로 연결해요. <a href="/kitchen">주방 화면 연결</a> · <a href="/kiosk/pair">키오스크 태블릿 연결</a></p>'}
   </form></section>`;
 }
 export function bindLogin(navigate) {
@@ -170,7 +171,7 @@ export async function dashboard(config, navigate, main, { kitchenScreen = false 
     const waiting = orders.filter((o) => o.status === 'awaiting_payment').length;
     $('#dashboard-stats').innerHTML = `<article><span>주방에서 처리할 주문</span><strong>${cooking}<small>건</small></strong><p>카운터 결제 대기 ${waiting}건</p></article><article><span>오늘 키오스크 주문</span><strong>${won(s.ordered_total)}<small>원 · ${s.ordered}건</small></strong><p>영업일 ${e(s.business_day)} · 취소 ${s.cancelled}건 제외</p></article><article class="${s.unpaid ? 'stat-warning' : ''}"><span>결제 확인 합계 (POS 매출과 대조)</span><strong>${won(s.paid_total)}<small>원 · ${s.paid}건</small></strong><p>미결제 ${s.unpaid}건 ${won(s.unpaid_total)}원${s.expired ? ` · 만료 ${s.expired}건` : ''}</p></article>`;
     $('#help-list').innerHTML = data.help.length ? `<div class="help-banner">${icon('bell')}<div><b>도움 요청 ${data.help.length}건</b><span>키오스크에서 도움이 필요하다고 알려왔어요.</span></div>${data.help.map((h) => `<button class="btn btn-outline btn-sm" data-help="${e(h.id)}">도움 요청 확인</button>`).join('')}</div>` : '';
-    $('#order-list').innerHTML = orders.length ? orders.map(orderCard).join('') : kitchenScreen ? `<div class="empty-state">${icon('bag')}<h3>첫 주문을 기다리고 있어요.</h3><p>키오스크에서 확정한 주문이 여기에 바로 나타나요.</p></div>` : `<div class="empty-state">${icon('bag')}<h3>첫 주문을 기다리고 있어요.</h3><p>‘내 매장 키오스크’를 열어 주문해 보세요.<br>확정한 주문이 여기에 나타납니다.</p><a class="btn btn-dark" href="${e(data.kiosk_path)}" target="_blank" rel="noopener">내 매장 키오스크 ${icon('diagonal')}</a></div>`;
+    $('#order-list').innerHTML = orders.length ? orders.map((o, i) => `${!o.active && (i === 0 || orders[i - 1].active) ? '<h3 class="order-divider">지난 주문 · 최근 순</h3>' : ''}${i === 0 && o.active ? '<h3 class="order-divider">처리할 주문 · 먼저 들어온 순</h3>' : ''}${orderCard(o)}`).join('') : kitchenScreen ? `<div class="empty-state">${icon('bag')}<h3>첫 주문을 기다리고 있어요.</h3><p>키오스크에서 확정한 주문이 여기에 바로 나타나요.</p></div>` : `<div class="empty-state">${icon('bag')}<h3>첫 주문을 기다리고 있어요.</h3><p>‘내 매장 키오스크’를 열어 주문해 보세요.<br>확정한 주문이 여기에 나타납니다.</p><a class="btn btn-dark" href="${e(data.kiosk_path)}" target="_blank" rel="noopener">내 매장 키오스크 ${icon('diagonal')}</a></div>`;
     if (focused) (document.querySelector(focused) || $('#order-list'))?.focus?.();
   };
   const showConnection = () => {
@@ -225,7 +226,7 @@ export async function dashboard(config, navigate, main, { kitchenScreen = false 
       const who = data.device ? `${e(data.device.name)} · 주방 화면 기기` : '점주 로그인으로 연 주방 화면';
       main.innerHTML = `<div class="kitchen-screen"><header class="dashboard-topbar kitchen-topbar"><span>${icon('store')} <b>${e(data.store.name)}</b> <small class="muted">${who}</small></span>${data.device ? '<button class="btn btn-plain btn-sm" id="unpair-kitchen">이 기기 연결 해제</button>' : '<a class="btn btn-plain btn-sm" href="/dashboard">운영 화면으로</a>'}</header><section class="dashboard-content"><div class="dashboard-heading"><div><div class="eyebrow">KITCHEN</div><h1>주방 주문</h1><p>새 주문은 소리와 함께 바로 나타나요. 이 화면은 주문 처리만 할 수 있어요.</p></div></div><div id="dashboard-body"></div></section></div>`;
       if ($('#unpair-kitchen')) $('#unpair-kitchen').onclick = () => {
-        const d = dialog(`<div class="modal-heading"><h2>이 기기의 주방 화면 연결을 해제할까요?</h2><p>다시 쓰려면 점주 운영 화면에서 새 주방 연결 코드를 받아야 해요.</p></div><button class="btn btn-dark full-width" id="unpair-confirm">연결 해제</button>`);
+        const d = dialog(`<div class="modal-heading"><h2>이 기기의 주방 화면 연결을 해제할까요?</h2><p>다시 쓰려면 점주 운영 화면에서 새 주방 연결 코드를 받아야 해요.</p></div><button class="btn btn-dark full-width" id="unpair-confirm">연결 해제</button><button class="btn btn-plain full-width" type="button" data-dismiss>아니요, 돌아가기</button>`);
         $('#unpair-confirm', d).onclick = async () => { await api('/api/kitchen/unpair', { method: 'POST', body: {} }); d.close(); navigate('/kitchen', true); };
       };
     } else main.innerHTML = `<div class="dashboard-layout"><aside class="dashboard-sidebar">${logo(true)}<div class="workspace-label">${data.account ? 'MY STORE' : 'MY DEMO WORKSPACE'}</div><div class="workspace-store">${icon('store')}<div><b>${e(data.store.name)}</b><small>${data.account ? '매장 계정' : '가상 매장 · 체험 계정'}</small></div></div><nav aria-label="운영 화면 메뉴">${[['orders', 'grid', '주문 관리'], ['menu', 'coffee', '메뉴 관리'], ['reports', 'grid', '판매 리포트'], ['subscription', 'card', '구독 관리'], ['settings', 'settings', data.account ? '계정·기기' : '체험 설정']].map(([t, i, label]) => `<a class="${tab === t ? 'active' : ''}" href="/dashboard?tab=${t}" ${tab === t ? 'aria-current="page"' : ''}>${icon(i)}${label}</a>`).join('')}</nav><div class="sidebar-bottom"><a href="/">${icon('arrow')} 서비스 사이트</a><button id="logout-btn">${icon('logout')} ${data.account ? '로그아웃' : '체험 로그아웃'}</button><p>실제 매장과 연결되지 않은<br>프로젝트 운영 데모입니다.</p></div></aside><div class="dashboard-main"><header class="dashboard-topbar"><span>${icon('store')} ${e(data.store.name)}</span><span class="demo-tag">${data.account ? 'PILOT STORE' : 'DEMO WORKSPACE'}</span></header><section class="dashboard-content"><div class="dashboard-heading"><div><div class="eyebrow">YOUR STORE, AT A GLANCE</div><h1>${title}</h1><p>${tab === 'orders' ? '내 매장의 주문과 도움 요청을 확인해요.' : tab === 'menu' ? '가격, 판매 상태, 추천 우선 메뉴를 설정해요.' : tab === 'reports' ? '체험 주문과 추천 결과를 확인하고 다음 판매 계획을 세워요.' : tab === 'subscription' ? '가상 구독 상태를 확인하고 요금제를 체험해요.' : (data.account ? '매장 계정과 키오스크 기기, AI 사용량을 관리해요.' : '이 브라우저에 연결된 가상 매장을 관리해요.')}</p></div><a class="btn btn-dark" href="${e(data.kiosk_path)}" target="_blank" rel="noopener">내 매장 키오스크 ${icon('diagonal')}</a></div><div id="dashboard-body"></div></section></div></div>`;
@@ -245,7 +246,7 @@ export async function dashboard(config, navigate, main, { kitchenScreen = false 
       $('#refresh-orders').onclick = () => load().then(() => toast('주문 내역을 새로 불러왔어요.')).catch((err) => toast(err.message));
       const findOrder = (id) => current.orders.find((o) => o.id === id);
       const payDialog = (order) => {
-        const d = dialog(`<div class="modal-heading"><h2>${orderNo(order)} 결제 확인</h2><p>기존 카드단말기·POS에서 <b>${won(order.total)}원</b>을 결제한 뒤 확인해 주세요. 카드번호는 입력하지 않아요.</p></div><form id="pay-form" class="pay-form"><fieldset><legend>결제 수단</legend>${Object.entries({ card: '카드', cash: '현금', easy: '간편결제' }).map(([id, label], i) => `<label class="check-field"><input type="radio" name="method" value="${id}" ${i ? '' : 'checked'}><span>${label}</span></label>`).join('')}</fieldset><label class="field"><span>POS 승인번호 뒤 4자리 (선택, 마감 대조용)</span><input name="ref" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off"></label><p class="form-error" role="alert" id="pay-error"></p><button class="btn btn-dark full-width" type="submit">${['awaiting_payment', 'expired'].includes(order.status) ? '결제 확인하고 주방으로 보내기' : '결제 확인'}</button></form>`);
+        const d = dialog(`<div class="modal-heading"><h2>${orderNo(order)} 결제 확인</h2><p>기존 카드단말기·POS에서 <b>${won(order.total)}원</b>을 결제한 뒤 확인해 주세요. 카드번호는 입력하지 않아요.</p></div><form id="pay-form" class="pay-form"><fieldset><legend>결제 수단</legend>${Object.entries({ card: '카드', cash: '현금', easy: '간편결제' }).map(([id, label], i) => `<label class="check-field"><input type="radio" name="method" value="${id}" ${i ? '' : 'checked'}><span>${label}</span></label>`).join('')}</fieldset><label class="field"><span>POS 승인번호 뒤 4자리 (선택, 마감 대조용)</span><input name="ref" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off"></label><p class="form-error" role="alert" id="pay-error"></p><button class="btn btn-dark full-width" type="submit">${['awaiting_payment', 'expired'].includes(order.status) ? '결제 확인하고 주방으로 보내기' : '결제 확인'}</button><button class="btn btn-plain full-width" type="button" data-dismiss>아니요, 돌아가기</button></form>`);
         $('#pay-form', d).onsubmit = async (event) => {
           event.preventDefault(); const values = new FormData(event.currentTarget); const button = $('button[type=submit]', d); button.disabled = true;
           try { await api('/api/merchant/order/payment', { method: 'POST', body: { id: order.id, method: values.get('method'), ref: values.get('ref') || undefined } }); d.close(); toast(`${orderNo(order)} 결제를 확인했어요.`); await load(); }
@@ -253,7 +254,7 @@ export async function dashboard(config, navigate, main, { kitchenScreen = false 
         };
       };
       const cancelDialog = (order) => {
-        const d = dialog(`<div class="modal-heading"><h2>${orderNo(order)} 주문을 취소할까요?</h2><p>${order.paid_at ? '이미 결제된 주문이에요. 취소 후 POS에서 환불해 주세요.' : '결제 전이라 환불할 금액은 없어요.'}</p></div><button class="btn btn-dark full-width" id="cancel-order">주문 취소</button><p class="form-error" role="alert" id="cancel-error"></p>`);
+        const d = dialog(`<div class="modal-heading"><h2>${orderNo(order)} 주문을 취소할까요?</h2><p>${order.paid_at ? '이미 결제된 주문이에요. 취소 후 POS에서 환불해 주세요.' : '결제 전이라 환불할 금액은 없어요.'}</p></div><button class="btn btn-dark full-width" id="cancel-order">주문 취소</button><button class="btn btn-plain full-width" type="button" data-dismiss>아니요, 돌아가기</button><p class="form-error" role="alert" id="cancel-error"></p>`);
         $('#cancel-order', d).onclick = async (event) => {
           event.currentTarget.disabled = true;
           try { await api('/api/merchant/order/cancel', { method: 'POST', body: { id: order.id } }); d.close(); toast(`${orderNo(order)} 주문을 취소했어요.`); await load(); }
@@ -392,7 +393,7 @@ export async function dashboard(config, navigate, main, { kitchenScreen = false 
       loadDevices().catch((err) => toast(err.message));
       const makeCode = (kind) => async (event) => {
         const button = event.currentTarget; button.disabled = true;
-        try { const { code } = await api('/api/merchant/devices/code', { method: 'POST', body: { kind } }); $('#pair-code').textContent = `${kind === 'kitchen' ? '주방' : '키오스크'} ${code.slice(0, 3)} ${code.slice(3)} · 10분 유효`; }
+        try { const { code } = await api('/api/merchant/devices/code', { method: 'POST', body: { kind } }); $('#pair-code').textContent = `${kind === 'kitchen' ? '주방' : '키오스크'} ${code.slice(0, 3)} ${code.slice(3)} · 10분 유효 · 그 기기에서 ${location.host}${kind === 'kitchen' ? '/kitchen' : '/kiosk/pair'} 열기`; }
         catch (err) { toast(err.message); } finally { button.disabled = false; }
       };
       $('#pair-code-btn').onclick = makeCode('kiosk');
@@ -407,7 +408,7 @@ export async function dashboard(config, navigate, main, { kitchenScreen = false 
         catch (err) { $('#convert-error').textContent = err.message; button.disabled = false; }
       };
       $('#delete-account').onclick = () => {
-        const d = dialog(`<div class="modal-heading">${icon('store')}<h2>체험 매장을 삭제할까요?</h2><p>이 가상 매장의 주문과 설정이 함께 삭제돼요.<br>다시 체험하려면 새 계정을 만들 수 있어요.</p></div><button class="btn btn-dark full-width" id="delete-confirm">체험 데이터 삭제</button><p class="form-error" role="alert" id="delete-error"></p>`);
+        const d = dialog(`<div class="modal-heading">${icon('store')}<h2>체험 매장을 삭제할까요?</h2><p>이 가상 매장의 주문과 설정이 함께 삭제돼요.<br>다시 체험하려면 새 계정을 만들 수 있어요.</p></div><button class="btn btn-dark full-width" id="delete-confirm">체험 데이터 삭제</button><button class="btn btn-plain full-width" type="button" data-dismiss>아니요, 돌아가기</button><p class="form-error" role="alert" id="delete-error"></p>`);
         $('#delete-confirm', d).onclick = async (event) => { event.currentTarget.disabled = true; try { await api('/api/account/delete', { method: 'POST', body: { confirm: 'DELETE_DEMO' } }); d.close(); navigate('/'); toast('체험 데이터를 삭제했어요.'); } catch (err) { $('#delete-error', d).textContent = err.message; $('#delete-confirm', d).disabled = false; } };
       };
     }

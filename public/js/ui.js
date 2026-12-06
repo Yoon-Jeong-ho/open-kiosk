@@ -64,6 +64,7 @@ export function dialog(content, cls = '') {
   if (heading) { heading.id ||= `dialog-${crypto.randomUUID()}`; el.setAttribute('aria-labelledby', heading.id); }
   document.body.append(el); el.showModal();
   $('.modal-close', el).onclick = () => el.close();
+  el.querySelectorAll('[data-dismiss]').forEach((b) => { b.onclick = (ev) => { ev.preventDefault(); el.close(); }; });
   el.addEventListener('close', () => el.remove(), { once: true });
   return el;
 }
