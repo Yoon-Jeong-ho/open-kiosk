@@ -20,6 +20,7 @@ import { validateRecommendations } from './recommendations.mjs';
 import { checkRecommendationChoice, closeRecommendations, issueRecommendations, recordRecommendationAdd, recordRecommendationDisplay } from './recommendation-events.mjs';
 import { aggregateMerchantAnalytics, analyticsRange, evidenceFor } from './merchant-analytics.mjs';
 import { reportExample, reportExampleOptions } from './report-examples.mjs';
+import { mockEvent, newWebhookId, parseEvent, posOrderId, transition, verifySignature } from './pos-mock.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = { ...(existsSync(join(root, '.env')) ? parseEnv(readFileSync(join(root, '.env'), 'utf8')) : {}), ...process.env };
@@ -107,6 +108,16 @@ if (!db.prepare('PRAGMA table_info(orders)').all().some(({ name }) => name === '
     WHERE rowid IN (SELECT MIN(rowid) FROM orders GROUP BY store_id, ${kst}, number)`);
   db.exec("UPDATE orders SET business_day='legacy-'||id, paid_at=created, payment_method='unrecorded', status_at=created WHERE business_day IS NULL");
 }
+// Kitchen screens pair like kiosks but get a separate cookie and only the order board (kind = kiosk | kitchen).
+if (!db.prepare('PRAGMA table_info(devices)').all().some(({ name }) => name === 'kind')) {
+  db.exec("ALTER TABLE devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'kiosk'; ALTER TABLE pairing_codes ADD COLUMN kind TEXT NOT NULL DEFAULT 'kiosk'");
+}
+// Demonstration POS channel: the order id the simulated POS knows, and processed webhook ids (each handled once).
+if (!db.prepare('PRAGMA table_info(orders)').all().some(({ name }) => name === 'pos_order_id')) {
+  db.exec('ALTER TABLE orders ADD COLUMN pos_order_id TEXT');
+}
+db.exec(`CREATE TABLE IF NOT EXISTS pos_events(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, order_id TEXT, type TEXT NOT NULL, result TEXT NOT NULL, received INTEGER NOT NULL);
+  CREATE UNIQUE INDEX IF NOT EXISTS orders_pos_id ON orders(pos_order_id) WHERE pos_order_id IS NOT NULL;`);
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS orders_daily_number ON orders(store_id,business_day,number)');
 db.exec("CREATE INDEX IF NOT EXISTS orders_store_status ON orders(store_id,status)");
 db.prepare("INSERT OR IGNORE INTO stores(id,name,plan,created) VALUES ('demo','OPEN GARDEN','demo',?)").run(Date.now());
@@ -137,6 +148,9 @@ configureAI({ effort: env.OPENAI_REASONING_EFFORT });
 const DAY = 86400000;
 const PAYMENT_WINDOW = 15 * 60000;      // an order left unpaid at the counter expires after 15 minutes
 const PAYMENT_METHODS = { card: '카드', cash: '현금', easy: '간편결제' };
+const PAYMENT_MODES = ['counter', 'after', 'pos_mock'];
+// Signed webhooks for the demonstration POS channel are accepted only when a secret is configured.
+const posMockSecret = (env.OPEN_KIOSK_MOCK_POS_SECRET || '').trim();
 let dayFormat;
 try { dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: env.OPEN_KIOSK_TIMEZONE || 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }); }
 catch { dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }); }
@@ -224,7 +238,28 @@ function startOwnerSession(res, storeId) {
 }
 function device(req) {
   const token = cookieValue(req, 'ok_device');
-  return token ? db.prepare('SELECT * FROM devices WHERE token_hash=?').get(hash(token)) : null;
+  return token ? db.prepare("SELECT * FROM devices WHERE token_hash=? AND kind='kiosk'").get(hash(token)) : null;
+}
+// A paired kitchen screen: a long-lived device credential, separate from the owner's login, limited to the order board.
+function kitchenDevice(req) {
+  const token = cookieValue(req, 'ok_kitchen');
+  const row = token && db.prepare("SELECT devices.id AS device_id, devices.name AS device_name, devices.token_hash, devices.last_seen, stores.* FROM devices JOIN stores ON stores.id=devices.store_id WHERE devices.token_hash=? AND devices.kind='kitchen'").get(hash(token));
+  if (!row) return null;
+  if (row.last_seen < now() - 60000) db.prepare('UPDATE devices SET last_seen=? WHERE id=?').run(now(), row.device_id);
+  return row;
+}
+// Order-board actions: the owner's session, or a kitchen screen of the same store.
+// Returns the store and a check() the live stream uses to end itself when the credential is revoked.
+function staff(req) {
+  const owner = optionalMerchant(req);
+  if (owner) {
+    const tokenHash = hash(cookieValue(req, 'ok_merchant'));
+    return { store: owner, via: 'owner', check: () => !!db.prepare('SELECT 1 FROM operators WHERE token_hash=? AND store_id=? AND expires>?').get(tokenHash, owner.id, now()) };
+  }
+  const kitchen = kitchenDevice(req);
+  if (!kitchen) throw new AppError(401, '이 기기는 주방 화면으로 연결되지 않았어요.', 'unauthorized');
+  const { device_id, device_name, token_hash, last_seen, ...store } = kitchen;
+  return { store, via: 'kitchen', device: { id: device_id, name: device_name }, check: () => !!db.prepare("SELECT 1 FROM devices WHERE token_hash=? AND kind='kitchen'").get(token_hash) };
 }
 function optionalMerchant(req) { try { return merchant(req); } catch { return null; } }
 function aiBudgetStatus(storeId) {
@@ -312,7 +347,7 @@ function expireUnpaid(storeId) {
     : db.prepare("UPDATE orders SET status='expired', status_at=? WHERE status='awaiting_payment' AND created<? RETURNING store_id").all(now(), now() - PAYMENT_WINDOW);
   if (storeId) { if (result.changes) notify(storeId); } else for (const id of new Set(result.map((r) => r.store_id))) notify(id);
 }
-const ORDER_FIELDS = 'id,number,lines,total,status,created,status_at,paid_at,payment_method,payment_ref';
+const ORDER_FIELDS = 'id,number,lines,total,status,created,status_at,paid_at,payment_method,payment_ref,pos_order_id';
 function kitchenOrders(storeId) {
   // Everything staff can still act on stays listed without a limit: open tickets, served-but-unpaid orders
   // (post-payment stores) and today's expired orders a late customer may still pay for.
@@ -332,6 +367,37 @@ function dailySettlement(storeId) {
       COALESCE(SUM(status='expired'),0) AS expired, COALESCE(SUM(status='cancelled'),0) AS cancelled
     FROM orders WHERE store_id=? AND business_day=?`).get(storeId, today);
   return { business_day: today, ...row };
+}
+
+function boardData(storeId) {
+  expireUnpaid(storeId);
+  return {
+    orders: kitchenOrders(storeId),
+    help: db.prepare("SELECT id,status,created FROM help_requests WHERE store_id=? AND status='waiting' ORDER BY created DESC LIMIT 20").all(storeId),
+    settlement: dailySettlement(storeId), payment_window_minutes: PAYMENT_WINDOW / 60000, server_time: now(),
+  };
+}
+// Applies one demonstration POS webhook. Each webhook id is processed once; replays return the first result.
+function applyPosEvent(storeId, webhookId, event) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const seen = db.prepare('SELECT result FROM pos_events WHERE id=?').get(webhookId);
+    if (seen) { db.exec('COMMIT'); return { duplicate: true, result: seen.result }; }
+    const order = db.prepare('SELECT * FROM orders WHERE pos_order_id=? AND id=?').get(event.orderId, event.orderKey);
+    const owner = order?.store_id ?? storeId;
+    const outcome = order && (!storeId || order.store_id === storeId) ? transition(order, event) : { action: 'ignored', reason: 'unknown_order' };
+    if (outcome.action === 'paid') {
+      db.prepare("UPDATE orders SET status=?, status_at=?, paid_at=?, payment_method='pos', payment_ref=NULL WHERE id=?")
+        .run(outcome.status, outcome.status === order.status ? order.status_at : now(), now(), order.id);
+    } else if (outcome.action === 'cancelled') {
+      db.prepare("UPDATE orders SET status='cancelled', status_at=? WHERE id=?").run(now(), order.id);
+    }
+    const result = outcome.action === 'ignored' ? `ignored:${outcome.reason}` : outcome.action;
+    db.prepare('INSERT INTO pos_events(id,store_id,order_id,type,result,received) VALUES (?,?,?,?,?,?)').run(webhookId, owner || 'unknown', order?.id ?? null, event.eventType, result, now());
+    db.exec('COMMIT');
+    if (outcome.action !== 'ignored') notify(order.store_id);
+    return { duplicate: false, result };
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
 function storeAnalytics(store, period) {
@@ -373,6 +439,19 @@ async function handle(req, res) {
     if (path.startsWith('/api/')) {
       limit(`all:${clientIp(req)}`, 400, 60000);
       if (!['GET', 'POST', 'PATCH', ...(path === '/api/health' ? ['HEAD'] : [])].includes(method)) throw new AppError(405, '지원하지 않는 요청이에요.');
+      // Demonstration POS webhook: server-to-server, authenticated by an HMAC signature instead of the browser checks below.
+      if (path === '/api/payments/pos-mock/webhook') {
+        if (!posMockSecret) throw new AppError(404, '요청한 기능을 찾지 못했어요.');
+        if (method !== 'POST') throw new AppError(405, '지원하지 않는 요청이에요.');
+        const raw = await readBody(req, 8000, true);
+        if (!verifySignature(posMockSecret, raw, req.headers['x-open-kiosk-signature'])) throw new AppError(401, 'signature mismatch', 'bad_signature');
+        const webhookId = String(req.headers['x-toss-webhook-id'] || '');
+        if (!/^[A-Za-z0-9_-]{8,80}$/.test(webhookId)) throw new AppError(400, 'missing webhook id', 'bad_webhook_id');
+        let event; try { event = parseEvent(JSON.parse(raw.toString())); } catch { event = null; }
+        if (!event) throw new AppError(400, 'unsupported event', 'bad_event');
+        const outcome = applyPosEvent(null, webhookId, event);
+        return json(res, 200, { ok: true, ...outcome });
+      }
       if (!['GET', 'HEAD'].includes(method)) {
         const origin = req.headers.origin;
         if (req.headers['x-open-kiosk'] !== '1' || (origin && new URL(origin).host !== req.headers.host)) throw new AppError(403, '이 사이트에서 다시 시도해 주세요.', 'origin_rejected');
@@ -476,20 +555,22 @@ async function handle(req, res) {
         return json(res, 200, { store_id: account.store_id });
       }
       if (method === 'POST' && path === '/api/merchant/devices/code') {
-        const store = merchant(req); await readBody(req);
+        const store = merchant(req); const body = await readBody(req);
+        const kind = body.kind === undefined ? 'kiosk' : body.kind;
+        if (!['kiosk', 'kitchen'].includes(kind)) throw new AppError(400, '연결할 기기 종류를 확인해 주세요.');
         limit(`pair-code:${store.id}`, 20, 3600000);
         let code;
         for (let i = 0; i < 5; i++) {
           code = String(randomInt(0, 1000000)).padStart(6, '0');
-          try { db.prepare('INSERT INTO pairing_codes(store_id,code_hash,expires) VALUES (?,?,?) ON CONFLICT(store_id) DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires').run(store.id, hash('pair:' + code), now() + 600000); break; }
+          try { db.prepare('INSERT INTO pairing_codes(store_id,code_hash,expires,kind) VALUES (?,?,?,?) ON CONFLICT(store_id) DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires, kind=excluded.kind').run(store.id, hash('pair:' + code), now() + 600000, kind); break; }
           catch { code = null; }
         }
         if (!code) throw new AppError(503, '연결 코드를 만들지 못했어요. 다시 시도해 주세요.');
-        return json(res, 201, { code, expires_in: 600 });
+        return json(res, 201, { code, kind, expires_in: 600 });
       }
       if (method === 'GET' && path === '/api/merchant/devices') {
         const store = merchant(req);
-        return json(res, 200, { devices: db.prepare('SELECT id,name,created,last_seen FROM devices WHERE store_id=? ORDER BY created').all(store.id), requires_device: hasAccount(store.id), ai_budget: aiBudgetStatus(store.id) });
+        return json(res, 200, { devices: db.prepare('SELECT id,name,kind,created,last_seen FROM devices WHERE store_id=? ORDER BY created').all(store.id), requires_device: hasAccount(store.id), ai_budget: aiBudgetStatus(store.id) });
       }
       if (method === 'POST' && path === '/api/merchant/devices/revoke') {
         const store = merchant(req); const body = await readBody(req);
@@ -501,23 +582,27 @@ async function handle(req, res) {
         } catch (e) { db.exec('ROLLBACK'); throw e; }
         return json(res, 200, { ok: true });
       }
-      if (method === 'POST' && path === '/api/kiosk/pair') {
+      if (method === 'POST' && (path === '/api/kiosk/pair' || path === '/api/kitchen/pair')) {
+        const kind = path === '/api/kitchen/pair' ? 'kitchen' : 'kiosk';
         limit(`pair:${clientIp(req)}`, 10, 900000);
         limit('pair:all', 200, 900000);
         const body = await readBody(req);
         const code = typeof body.code === 'string' ? body.code.replace(/\s/g, '') : '';
-        const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 40) : '매장 키오스크';
+        const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 40) : kind === 'kitchen' ? '주방 화면' : '매장 키오스크';
         if (!/^\d{6}$/.test(code)) throw new AppError(400, '6자리 연결 코드를 입력해 주세요.', 'invalid_code');
         const pairing = db.prepare('SELECT * FROM pairing_codes WHERE code_hash=? AND expires>?').get(hash('pair:' + code), now());
         if (!pairing) throw new AppError(400, '연결 코드가 맞지 않거나 만료됐어요. 매장 운영 화면에서 새 코드를 받아 주세요.', 'invalid_code');
+        // A code made for the other kind of device is left unused so staff can enter it on the right screen.
+        if (pairing.kind !== kind) throw new AppError(400, pairing.kind === 'kitchen' ? '주방 화면용 코드예요. 주방 기기에서 /kitchen 을 열고 입력해 주세요.' : '키오스크용 코드예요. 키오스크 태블릿에서 /kiosk/pair 를 열고 입력해 주세요.', 'wrong_device_kind');
         const token = randomBytes(32).toString('hex');
         db.exec('BEGIN IMMEDIATE');
         try {
           db.prepare('DELETE FROM pairing_codes WHERE store_id=?').run(pairing.store_id);
-          db.prepare('INSERT INTO devices(id,token_hash,store_id,name,created,last_seen) VALUES (?,?,?,?,?,?)').run(uid(), hash(token), pairing.store_id, name, now(), now());
+          db.prepare('INSERT INTO devices(id,token_hash,store_id,name,created,last_seen,kind) VALUES (?,?,?,?,?,?,?)').run(uid(), hash(token), pairing.store_id, name, now(), now(), kind);
           db.exec('COMMIT');
         } catch (e) { db.exec('ROLLBACK'); throw e; }
-        res.setHeader('Set-Cookie', [`ok_device=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${DEVICE_COOKIE_AGE}${secureCookie}`, `ok_kiosk=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureCookie}`]);
+        if (kind === 'kitchen') setCookie(res, 'ok_kitchen', token, DEVICE_COOKIE_AGE);
+        else res.setHeader('Set-Cookie', [`ok_device=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${DEVICE_COOKIE_AGE}${secureCookie}`, `ok_kiosk=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureCookie}`]);
         return json(res, 201, { store: db.prepare('SELECT id,name FROM stores WHERE id=?').get(pairing.store_id) });
       }
       if (method === 'POST' && path === '/api/auth/logout') {
@@ -561,11 +646,9 @@ async function handle(req, res) {
       }
       if (method === 'GET' && path === '/api/merchant/dashboard') {
         const store = merchant(req);
-        expireUnpaid(store.id);
-        const orders = kitchenOrders(store.id);
-        const help = db.prepare("SELECT id,status,created FROM help_requests WHERE store_id=? AND status='waiting' ORDER BY created DESC LIMIT 20").all(store.id);
+        const board = boardData(store.id);
         const latestQuote = db.prepare('SELECT plan,amount,equipment,equipment_amount,first_month_discount,created FROM receipts WHERE store_id=? ORDER BY created DESC,rowid DESC LIMIT 1').get(store.id);
-        return json(res, 200, { store, orders, help, settlement: dailySettlement(store.id), payment_window_minutes: PAYMENT_WINDOW / 60000, server_time: now(), latestQuote, products: productsFor(store.id), kiosk_path: `/kiosk?store=${store.id}`, account: db.prepare('SELECT email FROM accounts WHERE store_id=?').get(store.id) || null, ai_budget: aiBudgetStatus(store.id), demo: !hasAccount(store.id) });
+        return json(res, 200, { store, ...board, latestQuote, products: productsFor(store.id), kiosk_path: `/kiosk?store=${store.id}`, account: db.prepare('SELECT email FROM accounts WHERE store_id=?').get(store.id) || null, ai_budget: aiBudgetStatus(store.id), demo: !hasAccount(store.id) });
       }
       if (method === 'GET' && path === '/api/merchant/analytics') {
         const store = merchant(req);
@@ -637,7 +720,7 @@ async function handle(req, res) {
         return json(res, 200, { products: productsFor(store.id) });
       }
       if (method === 'PATCH' && path === '/api/merchant/order') {
-        const store = merchant(req); const body = await readBody(req);
+        const { store } = staff(req); const body = await readBody(req);
         const stages = ['received', 'preparing', 'ready', 'completed'];
         const order = db.prepare('SELECT * FROM orders WHERE id=? AND store_id=?').get(body.id || '', store.id);
         if (!order) throw new AppError(404, '주문을 찾지 못했어요.');
@@ -648,7 +731,7 @@ async function handle(req, res) {
         return json(res, 200, { ok: true });
       }
       if (method === 'POST' && path === '/api/merchant/order/payment') {
-        const store = merchant(req); const body = await readBody(req);
+        const { store } = staff(req); const body = await readBody(req);
         if (!PAYMENT_METHODS[body.method]) throw new AppError(400, '결제 수단을 골라 주세요.');
         const ref = body.ref === undefined || body.ref === null ? '' : String(body.ref).trim();
         if (ref && !/^\d{4}$/.test(ref)) throw new AppError(400, '승인번호는 뒤 4자리 숫자만 입력해 주세요.');
@@ -664,7 +747,7 @@ async function handle(req, res) {
         return json(res, 200, { ok: true, status });
       }
       if (method === 'POST' && path === '/api/merchant/order/cancel') {
-        const store = merchant(req); const body = await readBody(req);
+        const { store } = staff(req); const body = await readBody(req);
         const order = db.prepare('SELECT * FROM orders WHERE id=? AND store_id=?').get(body.id || '', store.id);
         if (!order) throw new AppError(404, '주문을 찾지 못했어요.');
         if (!['awaiting_payment', 'expired', 'received'].includes(order.status)) throw new AppError(409, '조리를 시작한 주문은 취소할 수 없어요.', 'order_in_progress');
@@ -674,12 +757,33 @@ async function handle(req, res) {
       }
       if (method === 'PATCH' && path === '/api/merchant/settings') {
         const store = merchant(req); const body = await readBody(req);
-        if (!['counter', 'after'].includes(body.payment_mode)) throw new AppError(400, '결제 방식을 확인해 주세요.');
+        if (!PAYMENT_MODES.includes(body.payment_mode)) throw new AppError(400, '결제 방식을 확인해 주세요.');
         db.prepare('UPDATE stores SET payment_mode=? WHERE id=?').run(body.payment_mode, store.id);
         return json(res, 200, { payment_mode: body.payment_mode });
       }
+      if (method === 'GET' && path === '/api/kitchen/board') {
+        const { store, via, device: screen } = staff(req);
+        return json(res, 200, { store: { id: store.id, name: store.name, payment_mode: store.payment_mode }, via, device: screen || null, ...boardData(store.id) });
+      }
+      if (method === 'POST' && path === '/api/kitchen/unpair') {
+        await readBody(req);
+        const token = cookieValue(req, 'ok_kitchen');
+        if (token) db.prepare("DELETE FROM devices WHERE token_hash=? AND kind='kitchen'").run(hash(token));
+        setCookie(res, 'ok_kitchen', '', 0); return json(res, 200, { ok: true });
+      }
+      // Classroom demonstration of the stage-2 POS flow: staff press a button that plays the POS's webhook.
+      if (method === 'POST' && path === '/api/merchant/pos-mock/event') {
+        const { store } = staff(req); const body = await readBody(req);
+        if (!['completed', 'cancelled'].includes(body.type)) throw new AppError(400, 'POS 이벤트 종류를 확인해 주세요.');
+        const order = db.prepare('SELECT * FROM orders WHERE id=? AND store_id=?').get(body.id || '', store.id);
+        if (!order?.pos_order_id) throw new AppError(404, 'POS 연동 시연으로 들어간 주문이 아니에요.');
+        const event = parseEvent(mockEvent(order, body.type));
+        const outcome = applyPosEvent(store.id, newWebhookId(), event);
+        if (outcome.result.startsWith('ignored:')) throw new AppError(409, outcome.result === 'ignored:already_paid' ? '이미 결제된 주문이에요.' : '이 주문에는 적용할 수 없는 POS 이벤트예요.', outcome.result.slice(8));
+        return json(res, 200, { ok: true, result: outcome.result, simulated: true });
+      }
       if (method === 'GET' && path === '/api/merchant/stream') {
-        const store = merchant(req); const tokenHash = hash(cookieValue(req, 'ok_merchant'));
+        const { store, check } = staff(req);
         const open = streams.get(store.id) || new Set();
         if (open.size >= 8) throw new AppError(429, '이 매장에 열린 주문 화면이 너무 많아요.', 'too_many_streams');
         streams.set(store.id, open); open.add(res);
@@ -687,7 +791,7 @@ async function handle(req, res) {
         res.write(`retry: 3000\nevent: ready\ndata: ${now()}\n\n`);
         // Heartbeat lets the screen tell "no new orders" apart from "connection lost", and ends the stream when the session does.
         const beat = setInterval(() => {
-          if (!db.prepare('SELECT 1 FROM operators WHERE token_hash=? AND store_id=? AND expires>?').get(tokenHash, store.id, now())) {
+          if (!check()) {
             res.write('event: auth\ndata: expired\n\n'); return res.end();
           }
           expireUnpaid(store.id);
@@ -698,7 +802,7 @@ async function handle(req, res) {
         return;
       }
       if (method === 'PATCH' && path === '/api/merchant/help') {
-        const store = merchant(req); const body = await readBody(req);
+        const { store } = staff(req); const body = await readBody(req);
         db.prepare("UPDATE help_requests SET status='resolved' WHERE id=? AND store_id=?").run(body.id || '', store.id);
         notify(store.id);
         return json(res, 200, { ok: true });
@@ -708,7 +812,7 @@ async function handle(req, res) {
         if (body.confirm !== 'DELETE_DEMO') throw new AppError(400, '체험 데이터 삭제를 확인해 주세요.');
         db.exec('BEGIN IMMEDIATE');
         try {
-          for (const table of ['operators', 'kiosks', 'menu_overrides', 'orders', 'help_requests', 'receipts', 'accounts', 'devices', 'pairing_codes']) db.prepare(`DELETE FROM ${table} WHERE store_id=?`).run(store.id);
+          for (const table of ['operators', 'kiosks', 'menu_overrides', 'orders', 'help_requests', 'receipts', 'accounts', 'devices', 'pairing_codes', 'pos_events']) db.prepare(`DELETE FROM ${table} WHERE store_id=?`).run(store.id);
           db.prepare('DELETE FROM stores WHERE id=?').run(store.id); db.exec('COMMIT');
         } catch (e) { db.exec('ROLLBACK'); throw e; }
         setCookie(res, 'ok_merchant', '', 0); return json(res, 200, { ok: true });
@@ -814,15 +918,17 @@ async function handle(req, res) {
         if (!s.cart.length) throw new AppError(400, '먼저 메뉴를 골라 주세요.');
         if (s.cart.some((l) => !l.available)) throw new AppError(409, '품절된 메뉴가 있어요. 해당 메뉴를 빼고 다시 확인해 주세요.');
         if (body.confirmed !== true || body.total !== s.total) throw new AppError(409, '금액 또는 메뉴가 바뀌었어요. 최신 내용을 확인해 주세요.', 'review_required');
-        const payment = db.prepare('SELECT payment_mode FROM stores WHERE id=?').get(row.store_id)?.payment_mode === 'after' ? 'after' : 'counter';
+        const mode = db.prepare('SELECT payment_mode FROM stores WHERE id=?').get(row.store_id)?.payment_mode;
+        // pos_mock: the order also goes to the (simulated) POS awaiting payment; for the customer it is still "pay at the counter".
+        const payment = mode === 'after' ? 'after' : 'counter';
         const order = { id: uid(), number: 0, total: s.total, status: payment === 'counter' ? 'awaiting_payment' : 'received', payment };
         db.exec('BEGIN IMMEDIATE');
         try {
           // The number is taken inside the write transaction; UNIQUE(store_id,business_day,number) backs it up.
           const today = businessDay(); const created = now();
           order.number = db.prepare('SELECT COALESCE(MAX(number),0)+1 AS n FROM orders WHERE store_id=? AND business_day=?').get(row.store_id, today).n;
-          db.prepare('INSERT INTO orders(id,store_id,number,lines,total,status,kiosk_hash,revision,created,business_day,status_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-            .run(order.id, row.store_id, order.number, JSON.stringify(s.cart), s.total, order.status, row.token_hash, row.revision, created, today, created);
+          db.prepare('INSERT INTO orders(id,store_id,number,lines,total,status,kiosk_hash,revision,created,business_day,status_at,pos_order_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+            .run(order.id, row.store_id, order.number, JSON.stringify(s.cart), s.total, order.status, row.token_hash, row.revision, created, today, created, mode === 'pos_mock' ? posOrderId(order.id) : null);
           closeRecommendations(db, row, JSON.parse(row.cart), order.id);
           updateCart(row, [], body.revision); db.exec('COMMIT');
         } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -840,9 +946,9 @@ async function handle(req, res) {
     if (!['GET', 'HEAD'].includes(method)) throw new AppError(405, '지원하지 않는 요청이에요.');
     if (path === '/robots.txt') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
-      return res.end(method === 'HEAD' ? undefined : 'User-agent: *\nDisallow: /api/\nDisallow: /dashboard\nDisallow: /checkout\nDisallow: /kiosk/pair\nAllow: /\n');
+      return res.end(method === 'HEAD' ? undefined : 'User-agent: *\nDisallow: /api/\nDisallow: /dashboard\nDisallow: /checkout\nDisallow: /kiosk/pair\nDisallow: /kitchen\nAllow: /\n');
     }
-    const pages = ['/', '/pricing', '/signup', '/login', '/checkout', '/dashboard', '/kiosk', '/kiosk/pair', '/tour', '/privacy', '/accessibility', '/pilot'];
+    const pages = ['/', '/pricing', '/signup', '/login', '/checkout', '/dashboard', '/kiosk', '/kiosk/pair', '/kitchen', '/tour', '/privacy', '/accessibility', '/pilot'];
     let relative = pages.includes(path) ? 'index.html' : decodeURIComponent(path).replace(/^\//, '');
     if (!/^(index\.html|favicon\.svg|style\.css|kiosk\.css|menu-information\.css|js\/[a-z-]+\.js|media\/voice-order-demo\.(mp4|jpg|vtt)|media\/voice-sample-0[1-4]\.mp3|media\/menu-sample-0[1-3]\.mp3)$/.test(relative)) throw new AppError(404, '페이지를 찾지 못했어요.');
     const file = join(publicDir, relative);
@@ -881,7 +987,7 @@ const cleanup = setInterval(() => {
   // Trial stores expire; stores with an owner account are never removed by cleanup.
   const old = db.prepare("SELECT id FROM stores WHERE id!='demo' AND created<? AND id NOT IN (SELECT store_id FROM operators) AND id NOT IN (SELECT store_id FROM accounts)").all(now() - 7 * 86400000);
   for (const { id } of old) {
-    for (const table of ['kiosks', 'menu_overrides', 'orders', 'help_requests', 'receipts']) db.prepare(`DELETE FROM ${table} WHERE store_id=?`).run(id);
+    for (const table of ['kiosks', 'menu_overrides', 'orders', 'help_requests', 'receipts', 'devices', 'pairing_codes', 'pos_events']) db.prepare(`DELETE FROM ${table} WHERE store_id=?`).run(id);
     db.prepare('DELETE FROM stores WHERE id=?').run(id);
   }
   db.prepare("DELETE FROM orders WHERE store_id='demo' AND created<?").run(now() - 86400000);
@@ -889,6 +995,7 @@ const cleanup = setInterval(() => {
   db.prepare("DELETE FROM help_requests WHERE store_id='demo' AND created<?").run(now() - 86400000);
   // Pilot applications are kept for one year (stated on /privacy), then removed.
   db.prepare('DELETE FROM pilot_requests WHERE created<?').run(now() - 365 * 86400000);
+  db.prepare('DELETE FROM pos_events WHERE received<?').run(now() - 30 * 86400000);
 }, 3600000);
 cleanup.unref();
 // Unpaid counter orders expire within a minute of their window even when no dashboard is open.

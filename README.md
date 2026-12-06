@@ -78,6 +78,7 @@
 - [서비스 런치 체크리스트 (2차 발표)](docs/LAUNCH_CHECKLIST.md)
 - [서버 실행과 공개 파일 구분](docs/OPERATIONS.md)
 - [공개 HTTPS 배포 계획](docs/DEPLOYMENT_PLAN.md)
+- [사용자 테스트 계획·기록 양식·결과 템플릿](docs/USER_TEST_PLAN.md)
 
 ## 공개 저장소 운영
 
