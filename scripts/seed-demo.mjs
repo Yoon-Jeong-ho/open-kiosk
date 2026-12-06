@@ -55,19 +55,24 @@ function line(productId) {
   return { id: randomBytes(6).toString('hex'), product_id: p.id, temperature, quantity, addons: [], unit: p.unit, addon_names: [], addon_total: 0, base_price: p.price, name: p.name, price: p.price, subtotal: p.price * quantity, available: true };
 }
 
-const owner = db.prepare('SELECT * FROM accounts WHERE email=?').get(creds.email);
-if (owner) {
-  const real = db.prepare("SELECT COUNT(*) AS n FROM orders WHERE store_id=? AND kiosk_hash!=?").get(owner.store_id, `seed:${owner.store_id}`).n;
-  if (real) { console.error(`Refusing: that account's store has ${real} real order(s). Use a separate showcase email.`); process.exit(1); }
-}
+const realOrders = (storeId) => db.prepare('SELECT COUNT(*) AS n FROM orders WHERE store_id=? AND kiosk_hash!=?').get(storeId, `seed:${storeId}`).n;
+const refuse = (n) => { console.error(`Refusing: that account's store has ${n} real order(s). Use a separate showcase email.`); process.exit(1); };
+// Early check for a fast answer; the decisive check runs again inside the write transaction below.
+const early = db.prepare('SELECT store_id FROM accounts WHERE email=?').get(creds.email);
+if (early && realOrders(early.store_id)) refuse(realOrders(early.store_id));
 const passwordHash = await hashPassword(creds.password);
 const nowMs = Date.now();
 const todayStart = Math.floor((nowMs + KST) / DAY) * DAY - KST;
 const created = todayStart - days * DAY;
 let orders = 0; let amount = 0; let events = 0;
 
+let owner;
 db.exec('BEGIN IMMEDIATE');
 try {
+  // Checked under the write lock so an order the running service commits meanwhile can never be deleted.
+  owner = db.prepare('SELECT * FROM accounts WHERE email=?').get(creds.email);
+  const real = owner ? realOrders(owner.store_id) : 0;
+  if (real) { db.exec('ROLLBACK'); refuse(real); }
   let storeId = owner?.store_id;
   if (storeId) {
     db.prepare('DELETE FROM recommendation_events WHERE store_id=?').run(storeId);
