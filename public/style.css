@@ -149,3 +149,4 @@
 .status-awaiting_payment{background:#fbeccc;color:#86601a}.status-unpaid{background:#fbe4e1;color:#a3261c}.status-expired,.status-cancelled{background:#ececec;color:#6d6d6d}.order-awaiting_payment{border-color:#e2c27d}.order-expired,.order-cancelled{opacity:.7}.order-alert{border:2px solid #7fa63f;box-shadow:0 0 0 4px #c9e69855;animation:order-pulse 1.6s ease-in-out 3}
 @keyframes order-pulse{50%{box-shadow:0 0 0 10px #c9e69800}}@media (prefers-reduced-motion:reduce){.order-alert{animation:none}}
 .pay-form fieldset{border:0;padding:0;margin:0 0 14px;display:flex;gap:16px;flex-wrap:wrap}.pay-form legend{font-size:12px;margin-bottom:8px;color:#5e6a52}.payment-mode-form{display:grid;gap:12px;margin-bottom:12px}.payment-mode-form .btn{justify-self:start}
+.kitchen-screen{min-height:100vh;background:#f5f6f1}.kitchen-topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.kitchen-topbar small{margin-left:8px;font-size:12px}

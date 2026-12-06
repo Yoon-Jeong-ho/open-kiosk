@@ -77,6 +77,7 @@
 - [음식값 결제·POS 연동 결정과 주방 알림 검토](docs/PAYMENT_POS.md)
 - [서버 실행과 공개 파일 구분](docs/OPERATIONS.md)
 - [공개 HTTPS 배포 계획](docs/DEPLOYMENT_PLAN.md)
+- [사용자 테스트 계획·기록 양식·결과 템플릿](docs/USER_TEST_PLAN.md)
 
 ## 공개 저장소 운영
 
