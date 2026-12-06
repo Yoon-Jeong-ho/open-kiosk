@@ -199,7 +199,10 @@ function kiosk(req) {
   const token = cookieValue(req, 'ok_kiosk');
   const row = token && db.prepare('SELECT * FROM kiosks WHERE token_hash=? AND expires>?').get(hash(token), now());
   if (!row) throw new AppError(401, '주문 세션이 만료됐어요. 다시 시작해 주세요.', 'session_expired');
-  if (row.device_id && row.expires < now() + DEVICE_SESSION - DAY) db.prepare('UPDATE kiosks SET expires=? WHERE token_hash=?').run(now() + DEVICE_SESSION, row.token_hash);
+  if (row.device_id && row.expires < now() + DEVICE_SESSION - DAY) {
+    db.prepare('UPDATE kiosks SET expires=? WHERE token_hash=?').run(now() + DEVICE_SESSION, row.token_hash);
+    if (req.response && !req.response.headersSent) setCookie(req.response, 'ok_kiosk', token, DEVICE_SESSION / 1000);
+  }
   return row;
 }
 function state(row) {
@@ -280,6 +283,7 @@ function reportFingerprint(analytics) {
 }
 
 async function handle(req, res) {
+  req.response = res;
   headers(res);
   let url;
   try { url = new URL(req.url, `http://${req.headers.host}`); } catch { return json(res, 400, { error: '잘못된 주소예요.' }); }
@@ -338,6 +342,8 @@ async function handle(req, res) {
           else if (storeName) db.prepare('UPDATE stores SET name=? WHERE id=?').run(storeName, storeId);
           db.prepare('INSERT INTO accounts(id,email,password_hash,store_id,created) VALUES (?,?,?,?,?)').run(uid(), creds.email, passwordHash, storeId, now());
           db.prepare('DELETE FROM operators WHERE store_id=?').run(storeId);
+          // Link-opened order sessions of a converted trial store must not outlive the device rule.
+          db.prepare('DELETE FROM kiosks WHERE store_id=? AND device_id IS NULL').run(storeId);
           startOwnerSession(res, storeId);
           db.exec('COMMIT');
         } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -352,10 +358,12 @@ async function handle(req, res) {
         const valid = await verifyPassword(password, account?.password_hash || decoyHash);
         const fail = new AppError(401, '이메일 또는 비밀번호를 확인해 주세요.', 'login_failed');
         if (!account) throw fail;
-        if (account.locked_until > now()) throw new AppError(429, '로그인 시도가 많았어요. 15분 뒤 다시 시도해 주세요.', 'login_locked');
+        // Re-read after the slow hash so concurrent attempts see each other's failures.
+        const locked = new AppError(429, '로그인 시도가 많았어요. 15분 뒤 다시 시도해 주세요.', 'login_locked');
+        if (db.prepare('SELECT locked_until FROM accounts WHERE id=?').get(account.id).locked_until > now()) throw locked;
         if (!valid) {
-          const failed = account.failed + 1;
-          db.prepare('UPDATE accounts SET failed=?, locked_until=? WHERE id=?').run(failed >= 10 ? 0 : failed, failed >= 10 ? now() + 900000 : 0, account.id);
+          const { failed } = db.prepare('UPDATE accounts SET failed=failed+1 WHERE id=? RETURNING failed').get(account.id);
+          if (failed >= 10) db.prepare('UPDATE accounts SET failed=0, locked_until=? WHERE id=?').run(now() + 900000, account.id);
           throw fail;
         }
         db.prepare('UPDATE accounts SET failed=0, locked_until=0 WHERE id=?').run(account.id);
@@ -558,7 +566,10 @@ async function handle(req, res) {
         if (deviceId) db.prepare('UPDATE devices SET last_seen=? WHERE id=?').run(now(), deviceId);
         const current = cookieValue(req, 'ok_kiosk');
         const found = current && db.prepare('SELECT * FROM kiosks WHERE token_hash=? AND store_id=? AND expires>?').get(hash(current), storeId, now());
-        if (found) return json(res, 200, state(found));
+        if (found) {
+          if (found.device_id) { db.prepare('UPDATE kiosks SET expires=? WHERE token_hash=?').run(now() + DEVICE_SESSION, found.token_hash); setCookie(res, 'ok_kiosk', current, DEVICE_SESSION / 1000); }
+          return json(res, 200, state(found));
+        }
         limit(`bootstrap:${clientIp(req)}`, 60, 3600000);
         const token = randomBytes(32).toString('hex');
         const lifetime = deviceId ? DEVICE_SESSION : DAY;

@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { budgetConfig, storeLimit, checkBudget } from '../src/ai-budget.mjs';
 import { hashPassword, verifyPassword, checkCredentials } from '../src/passwords.mjs';
 import { textOptions } from '../src/ai.mjs';
+import { DatabaseSync } from 'node:sqlite';
 
 let child; let tempDir; const port = 24000 + Math.floor(Math.random() * 12000); const base = `http://127.0.0.1:${port}`;
 let ipCounter = 0;
@@ -126,4 +127,39 @@ test('money budgets stop a store or the whole server before the estimate is exce
 test('reasoning models get a low effort and extra output room; older models are unchanged', () => {
   assert.deepEqual(textOptions('gpt-5-mini', 1400), { model: 'gpt-5-mini', store: false, max_output_tokens: 3400, reasoning: { effort: 'minimal' } });
   assert.deepEqual(textOptions('gpt-4.1-mini', 1400), { model: 'gpt-4.1-mini', store: false, max_output_tokens: 1400 });
+});
+
+test('concurrent wrong passwords still count toward the lock', async () => {
+  await register(client(), 'parallel@example.com');
+  const attempts = Array.from({ length: 15 }, (_, i) => client()('/api/auth/login', 'POST', { email: 'parallel@example.com', password: `wrong password ${i}` }));
+  for (const result of await Promise.all(attempts)) assert.ok([401, 429].includes(result.status));
+  assert.equal((await client()('/api/auth/login', 'POST', { email: 'parallel@example.com', password: 'correct horse battery' })).status, 429);
+});
+
+test('converting a trial store ends order sessions opened from its link', async () => {
+  const owner = client();
+  const trial = (await owner('/api/auth/demo', 'POST', { preset: 'garden', demo_acknowledged: true })).data;
+  const visitor = client();
+  assert.equal((await visitor('/api/kiosk/bootstrap', 'POST', { store: trial.store_id })).status, 201);
+  assert.equal((await register(owner, 'convert-sessions@example.com', { store_name: '' })).status, 201);
+  assert.equal((await visitor('/api/kiosk/state')).status, 401);
+  assert.equal((await visitor('/api/kiosk/help', 'POST', {})).status, 401);
+});
+
+test('a paired tablet in daily use gets its session cookie renewed', async () => {
+  const owner = client();
+  await register(owner, 'renew@example.com');
+  const { code } = (await owner('/api/merchant/devices/code', 'POST', {})).data;
+  const tablet = client();
+  await tablet('/api/kiosk/pair', 'POST', { code });
+  assert.equal((await tablet('/api/kiosk/bootstrap', 'POST', {})).status, 201);
+  const db = new DatabaseSync(join(tempDir, 'open-kiosk.sqlite'));
+  db.exec('PRAGMA busy_timeout=5000');
+  db.prepare('UPDATE kiosks SET expires=? WHERE device_id IS NOT NULL').run(Date.now() + 3600000);
+  db.close();
+  const state = await tablet('/api/kiosk/state');
+  assert.equal(state.status, 200);
+  assert.match(state.headers.get('set-cookie') || '', /ok_kiosk=[a-f0-9]{64}; .*Max-Age=604800/);
+  const again = await tablet('/api/kiosk/bootstrap', 'POST', {});
+  assert.equal(again.status, 200); assert.match(again.headers.get('set-cookie') || '', /Max-Age=604800/);
 });
