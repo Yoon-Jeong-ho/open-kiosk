@@ -52,14 +52,14 @@ test('stores a valid pilot application and rejects incomplete ones', async () =>
   assert.equal((await call('/api/pilot-requests', 'POST', application({ privacy_consent: false }))).data.code, 'consent_required');
   assert.equal((await call('/api/pilot-requests', 'POST', application({ contact: 'not a contact' }))).data.code, 'invalid_contact');
   assert.equal((await call('/api/pilot-requests', 'POST', application({ store_name: '  ' }))).data.code, 'invalid_store_name');
-  assert.equal((await call('/api/pilot-requests', 'POST', application({ contact: '010-1234-5678', store_type: 'spaceship' }))).status, 201);
+  assert.equal((await call('/api/pilot-requests', 'POST', application({ contact: '010-1234-5678', store_type: 'spaceship', message: '=HYPERLINK("https://evil.example")' }))).status, 201);
   const db = new DatabaseSync(join(tempDir, 'open-kiosk.sqlite'));
   const rows = db.prepare('SELECT store_name,store_type,contact FROM pilot_requests').all();
   db.close();
   assert.deepEqual(rows.map((r) => ({ ...r })), [{ store_name: '골목 커피', store_type: 'other', contact: '010-1234-5678' }]);
   const listed = spawnSync(process.execPath, ['scripts/pilot-requests.mjs'], { env: { ...process.env, OPEN_KIOSK_DATA_DIR: tempDir }, encoding: 'utf8' });
   assert.equal(listed.status, 0, listed.stderr);
-  assert.match(listed.stdout, /골목 커피,other,서울 마포구,010-1234-5678/);
+  assert.match(listed.stdout, /골목 커피,other,서울 마포구,010-1234-5678,"'=HYPERLINK\(""https:\/\/evil\.example""\)"/);
 });
 
 test('drops bot submissions silently and limits each visitor', async () => {

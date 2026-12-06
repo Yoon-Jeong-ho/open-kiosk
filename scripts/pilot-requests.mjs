@@ -20,7 +20,9 @@ if (process.argv[2] === '--delete') {
   console.log(JSON.stringify({ event: 'pilot_request_deleted', deleted: changes }));
   process.exit(changes ? 0 : 1);
 }
-const cell = (v) => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+// Applicants write these fields: a leading = + - @ (or tab/CR) would run as a formula in a spreadsheet, so prefix '.
+const literal = (v) => /^[=+\-@\t\r]/.test(String(v)) ? `'${v}` : String(v);
+const cell = (v) => { const t = literal(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
 const kst = (t) => new Date(t + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
 console.log('id,received_kst,store_name,store_type,region,contact,message');
 for (const r of db.prepare('SELECT * FROM pilot_requests ORDER BY created DESC').all()) {
