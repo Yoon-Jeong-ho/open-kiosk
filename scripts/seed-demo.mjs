@@ -107,7 +107,8 @@ try {
       if (random() < 0.3) {
         const [drink, food, storePick] = combos[Math.floor(random() * combos.length)];
         const added = random() < 0.42;
-        if (added) lines.push(line(food));
+        // A confirmed recommendation means the whole combination is in the order, as the analytics assume.
+        if (added) { if (!lines.some((l) => l.product_id === drink)) lines.push(line(drink)); lines.push(line(food)); }
         event = { products: `${drink},${food}`, storePick, added, budget: random() < 0.4 ? pick([[10000, 3], [15000, 2], [20000, 1]]) : null };
       } else if (random() < 0.3) lines.push(line(pick(foods)));
       const total = lines.reduce((n, l) => n + l.subtotal, 0);

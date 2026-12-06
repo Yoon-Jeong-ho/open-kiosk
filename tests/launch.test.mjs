@@ -88,6 +88,16 @@ test('seeds a showcase store whose dashboard has weeks of orders, and refuses re
   assert.ok(month.totals.orders > 200);
   assert.ok(month.previous, 'month-over-month comparison needs history before the period');
   assert.ok(month.funnel.shown > 0 && month.funnel.confirmed > 0);
+  {
+    const db = new DatabaseSync(join(tempDir, 'open-kiosk.sqlite'));
+    const confirmed = db.prepare('SELECT e.products, o.lines FROM recommendation_events e JOIN orders o ON o.id=e.order_id').all();
+    db.close();
+    assert.ok(confirmed.length > 0);
+    for (const { products, lines } of confirmed) {
+      const ordered = new Set(JSON.parse(lines).map((l) => l.product_id));
+      assert.ok(products.split(',').every((p) => ordered.has(p)), `${products} missing from its order`);
+    }
+  }
   assert.ok(month.timeline.every((d) => !d.partial || d === month.timeline.at(-1)));
   // A real store (orders not made by the seed) is never reset.
   const owner = client('192.0.2.31');
