@@ -1,0 +1,17 @@
+<section id="launch" class="dark foot">
+<p class="eyebrow">서비스 런치 · 12.7–12.10</p>
+<h2>발표장에서 누구나 휴대폰으로 열어 보는 서비스</h2>
+<div class="row">
+<div class="card"><p class="tag">공개 주소</p><p class="big" style="font-size:44px;">[kiosk.____]</p><p>HTTPS · Cloudflare Tunnel · [접속 QR]</p></div>
+<div class="card"><p class="tag">점주 파일럿 신청</p><p class="big" style="font-size:44px;">/pilot</p><p>매장명·지역·연락처 접수, 동의 필수, 스팸·과다 요청 차단</p></div>
+<div class="card"><p class="tag">시연 매장</p><p class="big" style="font-size:44px;">9주 주문 기록</p><p>운영 리포트가 채워진 시연 계정으로 점주 화면을 보여 줌</p></div>
+</div>
+<table>
+<tr><th style="width:420px;">운영 근거</th><th>내용</th></tr>
+<tr><td><b>상태 점검</b></td><td>/api/health로 버전·DB·AI 예산 상태 확인, 배포 후 스모크 테스트 [결과: __]</td></tr>
+<tr><td><b>비용 상한</b></td><td>OpenAI 운영 프로젝트 월 한도 [$__] + 앱 하루 예산 $5(공개 데모 $1), 넘으면 화면 주문으로 전환</td></tr>
+<tr><td><b>백업·감시</b></td><td>백업 타이머와 업타임 감시 [설정 여부], 문제가 생기면 이전 커밋으로 되돌리기</td></tr>
+</table>
+<p class="source">근거: docs/LAUNCH_CHECKLIST.md · 공개 주소와 [ ] 값은 런치 당일 확정</p>
+<aside>이제 실제 서비스입니다. [공개 주소]를 휴대폰으로 열면 데모 키오스크로 바로 주문해 보실 수 있고, 점주님은 파일럿 신청 페이지에서 신청할 수 있습니다. 점주 화면은 9주치 주문이 쌓인 시연 매장으로 보여 드립니다. 운영 쪽에서는 상태 점검 주소, AI 비용 상한, 백업과 감시를 갖췄습니다. 대괄호 값은 런치 체크리스트를 마친 뒤 채웁니다.</aside>
+</section>
