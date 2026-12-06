@@ -20,6 +20,7 @@ __pycache__/
 # Runtime or personal data
 data/
 .data/
+.backups/
 uploads/
 recordings/
 *.sqlite

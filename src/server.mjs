@@ -80,6 +80,17 @@ const aiModel = env.OPENAI_MODEL || 'gpt-4.1-mini';
 const audioModel = env.OPENAI_TRANSCRIBE_MODEL || 'gpt-transcribe';
 const secureCookie = env.OPEN_KIOSK_SECURE_COOKIES === '1' ? '; Secure' : '';
 const publicDir = join(root, 'public');
+// Public deployment: the Host names the HTTPS reverse proxy forwards (comma separated).
+const publicHosts = (env.OPEN_KIOSK_PUBLIC_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+// Trust X-Forwarded-For only from a reverse proxy on this machine, so per-visitor limits stay per visitor.
+const trustProxy = env.OPEN_KIOSK_TRUST_PROXY === '1';
+const loopbackPeers = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+function clientIp(req) {
+  const peer = req.socket.remoteAddress || '';
+  if (!trustProxy || !loopbackPeers.has(peer)) return peer;
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+  return forwarded.at(-1) || peer;
+}
 const buckets = new Map();
 
 function limit(id, max, ms) {
@@ -102,6 +113,7 @@ function headers(res) {
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
+  if (secureCookie) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
 }
 function json(res, status, value) {
@@ -174,7 +186,7 @@ function saveCartChange(row, next, operations, recommendationId) {
 function reserveAI(req, row) {
   if (!key) throw new AppError(503, 'AI 연결이 준비 중이에요. 화면·키보드로 주문할 수 있어요.', 'ai_not_configured');
   limit(`ai-session:${row.token_hash}`, 30, 3600000);
-  limit(`ai-ip:${req.socket.remoteAddress}`, 80, 3600000);
+  limit(`ai-ip:${clientIp(req)}`, 80, 3600000);
   const date = day();
   db.prepare('INSERT OR IGNORE INTO usage(day) VALUES (?)').run(date);
   const limitPerDay = Math.max(1, Math.min(5000, Number(env.OPEN_KIOSK_DAILY_AI_LIMIT || 200)));
@@ -215,9 +227,11 @@ async function handle(req, res) {
   const method = req.method;
   try {
     // Loopback deployments only accept loopback Host names (DNS rebinding protection).
-    if (['127.0.0.1', '::1', 'localhost'].includes(host) && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new AppError(403, '허용되지 않은 서비스 주소예요.');
+    // Public deployments additionally accept the configured public Host names.
+    const allowedHosts = [...(['127.0.0.1', '::1', 'localhost'].includes(host) ? ['127.0.0.1', 'localhost', '[::1]'] : []), ...publicHosts];
+    if (allowedHosts.length && !allowedHosts.includes(url.hostname.toLowerCase())) throw new AppError(403, '허용되지 않은 서비스 주소예요.');
     if (path.startsWith('/api/')) {
-      limit(`all:${req.socket.remoteAddress}`, 400, 60000);
+      limit(`all:${clientIp(req)}`, 400, 60000);
       if (!['GET', 'POST', 'PATCH'].includes(method)) throw new AppError(405, '지원하지 않는 요청이에요.');
       if (method !== 'GET') {
         const origin = req.headers.origin;
@@ -226,7 +240,7 @@ async function handle(req, res) {
       if (method === 'GET' && path === '/api/health') return json(res, 200, { ok: true, demo: true, ai_configured: !!key, version: '0.1.0' });
       if (method === 'GET' && path === '/api/config') return json(res, 200, { plans, presets, equipmentOptions, ai_available: !!key });
       if (method === 'POST' && path === '/api/auth/demo') {
-        limit(`signup:${req.socket.remoteAddress}`, 15, 3600000);
+        limit(`signup:${clientIp(req)}`, 15, 3600000);
         const body = await readBody(req);
         const preset = presets.find((p) => p.id === body.preset);
         if (!preset || body.demo_acknowledged !== true) throw new AppError(400, '가상 매장을 고르고 체험 안내를 확인해 주세요.');
@@ -390,7 +404,7 @@ async function handle(req, res) {
         const current = cookieValue(req, 'ok_kiosk');
         const found = current && db.prepare('SELECT * FROM kiosks WHERE token_hash=? AND store_id=? AND expires>?').get(hash(current), storeId, now());
         if (found) return json(res, 200, state(found));
-        limit(`bootstrap:${req.socket.remoteAddress}`, 60, 3600000);
+        limit(`bootstrap:${clientIp(req)}`, 60, 3600000);
         const token = randomBytes(32).toString('hex');
         db.prepare('INSERT INTO kiosks(token_hash,store_id,expires) VALUES (?,?,?)').run(hash(token), storeId, now() + 86400000);
         setCookie(res, 'ok_kiosk', token, 86400);

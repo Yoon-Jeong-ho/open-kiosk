@@ -74,6 +74,7 @@
 - [서비스 사이트 조사와 디자인 결정](docs/DESIGN_RESEARCH.md)
 - [검증 결과와 한계](docs/VALIDATION.md)
 - [서버 실행과 공개 파일 구분](docs/OPERATIONS.md)
+- [공개 HTTPS 배포 계획](docs/DEPLOYMENT_PLAN.md)
 
 ## 공개 저장소 운영
 
