@@ -1,13 +1,13 @@
 import { $, api, icon, logo, errorPanel } from './ui.js';
 import { landing, bindLanding, pricing, tour, information } from './pages.js';
-import { signup, bindSignup, checkout, dashboard } from './merchant.js';
+import { signup, bindSignup, checkout, dashboard, login, bindLogin } from './merchant.js';
 import { kioskPage } from './kiosk.js';
 
 const main = $('#main'); let cleanup = () => {}; let config; let renderId = 0;
-const titles = { '/': 'Your pace. Your way.', '/pricing': '요금제', '/signup': '체험 계정 만들기', '/checkout': '구독 결제 데모', '/dashboard': '매장 운영', '/kiosk': '내 방식으로 주문하기', '/tour': '서비스 둘러보기', '/privacy': '체험 데이터 안내', '/accessibility': '접근성 안내' };
+const titles = { '/': 'Your pace. Your way.', '/pricing': '요금제', '/signup': '체험 계정 만들기', '/login': '매장 로그인', '/checkout': '구독 결제 데모', '/dashboard': '매장 운영', '/kiosk': '내 방식으로 주문하기', '/kiosk/pair': '키오스크 기기 연결', '/tour': '서비스 둘러보기', '/privacy': '체험 데이터 안내', '/accessibility': '접근성 안내' };
 
 function chrome() {
-  const immersive = ['/kiosk', '/dashboard'].includes(location.pathname);
+  const immersive = ['/kiosk', '/kiosk/pair', '/dashboard'].includes(location.pathname);
   document.body.classList.toggle('immersive', immersive);
   $('#site-header').innerHTML = immersive ? '' : `<header class="site-header section-width">${logo()}<nav class="desktop-nav" aria-label="주요 메뉴"><a href="/#features">서비스 소개</a><a href="/accessibility" ${location.pathname === '/accessibility' ? 'aria-current="page"' : ''}>접근성</a><a href="/pricing" ${location.pathname === '/pricing' ? 'aria-current="page"' : ''}>요금제</a></nav><div class="header-actions"><a class="header-login" href="/dashboard">내 매장</a><a href="/signup" class="btn btn-dark btn-sm">체험 시작하기 ${icon('diagonal')}</a><button class="mobile-menu icon-btn" aria-label="메뉴 열기" aria-expanded="false">${icon('grid')}</button></div></header>`;
   if ($('.mobile-menu')) $('.mobile-menu').onclick = (event) => { const open = event.currentTarget.getAttribute('aria-expanded') !== 'true'; event.currentTarget.setAttribute('aria-expanded', String(open)); $('.desktop-nav').classList.toggle('nav-open', open); };
@@ -28,6 +28,8 @@ export async function render() {
     else if (path === '/tour') main.innerHTML = tour();
     else if (path === '/privacy' || path === '/accessibility') main.innerHTML = information(path.slice(1));
     else if (path === '/signup') { main.innerHTML = signup(config); cleanup = bindSignup(config, navigate); }
+    else if (path === '/kiosk/pair') { const { pairingPage } = await import('./pairing.js'); pairingPage(main, navigate); }
+    else if (path === '/login') { main.innerHTML = login(); cleanup = bindLogin(navigate); }
     else {
       main.innerHTML = '<div class="loading"><span class="button-spinner"></span> 화면을 준비하고 있어요.</div>';
       const cb = path === '/checkout' ? await checkout(config, navigate, main) : path === '/dashboard' ? await dashboard(config, navigate, main) : path === '/kiosk' ? await kioskPage(main) : null;

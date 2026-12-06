@@ -1,0 +1,15 @@
+# Example Caddy config for a public HTTPS deployment. Replace the domain with yours.
+# Caddy obtains and renews the certificate automatically. Ports 80 and 443 must reach this machine.
+kiosk.example.com {
+	encode zstd gzip
+	request_body {
+		max_size 5MB
+	}
+	reverse_proxy 127.0.0.1:4188
+	log {
+		output file /var/log/caddy/open-kiosk.log {
+			roll_size 20MiB
+			roll_keep 10
+		}
+	}
+}

@@ -1,0 +1,13 @@
+# Example ~/.cloudflared/config.yml for publishing Open Kiosk through Cloudflare Tunnel.
+# No inbound port is opened on the server; cloudflared dials out to Cloudflare.
+# Create the tunnel once:  cloudflared tunnel login && cloudflared tunnel create open-kiosk
+#                          cloudflared tunnel route dns open-kiosk kiosk.example.com
+tunnel: open-kiosk
+credentials-file: /home/YOUR_USER/.cloudflared/TUNNEL_ID.json
+
+ingress:
+  - hostname: kiosk.example.com
+    service: http://127.0.0.1:4188
+    originRequest:
+      connectTimeout: 10s
+  - service: http_status:404

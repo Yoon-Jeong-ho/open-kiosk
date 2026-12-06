@@ -1,0 +1,14 @@
+[Unit]
+Description=Cloudflare Tunnel for Open Kiosk
+After=network-online.target open-kiosk.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cloudflared --no-autoupdate tunnel --config %h/.cloudflared/config.yml run
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
