@@ -1,17 +1,17 @@
 import { $, api, icon, logo, errorPanel } from './ui.js';
-import { landing, bindLanding, pricing, tour, information } from './pages.js';
+import { landing, bindLanding, pricing, tour, information, pilot, bindPilot } from './pages.js';
 import { signup, bindSignup, checkout, dashboard, login, bindLogin } from './merchant.js';
 import { kioskPage } from './kiosk.js';
 
 const main = $('#main'); let cleanup = () => {}; let config; let renderId = 0;
-const titles = { '/': 'Your pace. Your way.', '/pricing': '요금제', '/signup': '체험 계정 만들기', '/login': '매장 로그인', '/checkout': '구독 결제 데모', '/dashboard': '매장 운영', '/kiosk': '내 방식으로 주문하기', '/kiosk/pair': '키오스크 기기 연결', '/tour': '서비스 둘러보기', '/privacy': '체험 데이터 안내', '/accessibility': '접근성 안내' };
+const titles = { '/': 'Your pace. Your way.', '/pricing': '요금제', '/signup': '체험 계정 만들기', '/login': '매장 로그인', '/checkout': '구독 결제 데모', '/dashboard': '매장 운영', '/kiosk': '내 방식으로 주문하기', '/kiosk/pair': '키오스크 기기 연결', '/tour': '서비스 둘러보기', '/privacy': '체험 데이터 안내', '/accessibility': '접근성 안내', '/pilot': '파일럿 매장 모집' };
 
 function chrome() {
   const immersive = ['/kiosk', '/kiosk/pair', '/dashboard'].includes(location.pathname);
   document.body.classList.toggle('immersive', immersive);
-  $('#site-header').innerHTML = immersive ? '' : `<header class="site-header section-width">${logo()}<nav class="desktop-nav" aria-label="주요 메뉴"><a href="/#features">서비스 소개</a><a href="/accessibility" ${location.pathname === '/accessibility' ? 'aria-current="page"' : ''}>접근성</a><a href="/pricing" ${location.pathname === '/pricing' ? 'aria-current="page"' : ''}>요금제</a></nav><div class="header-actions"><a class="header-login" href="/dashboard">내 매장</a><a href="/signup" class="btn btn-dark btn-sm">체험 시작하기 ${icon('diagonal')}</a><button class="mobile-menu icon-btn" aria-label="메뉴 열기" aria-expanded="false">${icon('grid')}</button></div></header>`;
+  $('#site-header').innerHTML = immersive ? '' : `<header class="site-header section-width">${logo()}<nav class="desktop-nav" aria-label="주요 메뉴"><a href="/#features">서비스 소개</a><a href="/accessibility" ${location.pathname === '/accessibility' ? 'aria-current="page"' : ''}>접근성</a><a href="/pricing" ${location.pathname === '/pricing' ? 'aria-current="page"' : ''}>요금제</a><a href="/pilot" ${location.pathname === '/pilot' ? 'aria-current="page"' : ''}>파일럿 모집</a></nav><div class="header-actions"><a class="header-login" href="/dashboard">내 매장</a><a href="/signup" class="btn btn-dark btn-sm">체험 시작하기 ${icon('diagonal')}</a><button class="mobile-menu icon-btn" aria-label="메뉴 열기" aria-expanded="false">${icon('grid')}</button></div></header>`;
   if ($('.mobile-menu')) $('.mobile-menu').onclick = (event) => { const open = event.currentTarget.getAttribute('aria-expanded') !== 'true'; event.currentTarget.setAttribute('aria-expanded', String(open)); $('.desktop-nav').classList.toggle('nav-open', open); };
-  $('#site-footer').innerHTML = immersive ? '' : `<footer class="site-footer"><div class="section-width footer-top"><div>${logo()}<p>내 속도로, 내 방식으로.<br>누구에게나 열린 주문의 시작.</p></div><div class="footer-links"><a href="/tour">서비스 둘러보기</a><a href="/pricing">요금제</a><a href="/accessibility">접근성 안내</a><a href="/privacy">체험 데이터 안내</a><a href="https://github.com/Yoon-Jeong-ho/open-kiosk" target="_blank" rel="noopener noreferrer">GitHub ${icon('diagonal')}</a></div></div><div class="section-width footer-bottom"><span>© ${new Date().getFullYear()} Open Kiosk · University project</span><span>교육용 데모 · 실제 결제·매장 운영·접근성 인증 아님</span></div></footer>`;
+  $('#site-footer').innerHTML = immersive ? '' : `<footer class="site-footer"><div class="section-width footer-top"><div>${logo()}<p>내 속도로, 내 방식으로.<br>누구에게나 열린 주문의 시작.</p></div><div class="footer-links"><a href="/tour">서비스 둘러보기</a><a href="/pricing">요금제</a><a href="/pilot">파일럿 신청</a><a href="/accessibility">접근성 안내</a><a href="/privacy">체험 데이터 안내</a><a href="https://github.com/Yoon-Jeong-ho/open-kiosk" target="_blank" rel="noopener noreferrer">GitHub ${icon('diagonal')}</a></div></div><div class="section-width footer-bottom"><span>© ${new Date().getFullYear()} Open Kiosk · University project</span><span>파일럿 운영 중 · 구독 결제는 시연용 · 공인 접근성 인증 아님</span></div></footer>`;
 }
 
 export async function render() {
@@ -26,6 +26,7 @@ export async function render() {
     if (path === '/') { main.innerHTML = landing(); bindLanding(); }
     else if (path === '/pricing') main.innerHTML = pricing(config);
     else if (path === '/tour') main.innerHTML = tour();
+    else if (path === '/pilot') { main.innerHTML = pilot(); cleanup = bindPilot(); }
     else if (path === '/privacy' || path === '/accessibility') main.innerHTML = information(path.slice(1));
     else if (path === '/signup') { main.innerHTML = signup(config); cleanup = bindSignup(config, navigate); }
     else if (path === '/kiosk/pair') { const { pairingPage } = await import('./pairing.js'); pairingPage(main, navigate); }
