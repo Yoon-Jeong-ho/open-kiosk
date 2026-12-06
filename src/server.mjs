@@ -4,11 +4,13 @@ import { existsSync, readFileSync, createReadStream } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { resolve, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, randomInt, createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { catalog, plans, presets, equipmentOptions } from './catalog.mjs';
 import { AppError, applyOperations, cartForDisplay, pricedCart } from './cart.mjs';
-import { generateMerchantReport, interpret, transcribe, synthesize } from './ai.mjs';
+import { generateMerchantReport, interpret, transcribe, synthesize, configureAI } from './ai.mjs';
+import { hashPassword, verifyPassword, decoyHash, checkCredentials } from './passwords.mjs';
+import { budgetConfig, storeLimit, checkBudget } from './ai-budget.mjs';
 import { resolveOrderRequest } from './order-intent.mjs';
 import { demonstrationInformation } from './menu-information.mjs';
 import { menuQuestion, informationReply } from '../public/js/menu-information.js';
@@ -53,6 +55,22 @@ db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=50
   CREATE INDEX IF NOT EXISTS recommendation_store_period ON recommendation_events(store_id,shown_at);
   CREATE INDEX IF NOT EXISTS recommendation_kiosk ON recommendation_events(store_id,kiosk_hash,closed);
   CREATE INDEX IF NOT EXISTS orders_store_period ON orders(store_id,created);
+  CREATE TABLE IF NOT EXISTS accounts(
+    id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
+    store_id TEXT NOT NULL UNIQUE REFERENCES stores(id) ON DELETE CASCADE,
+    created INTEGER NOT NULL, failed INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS devices(
+    id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, created INTEGER NOT NULL, last_seen INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS pairing_codes(
+    store_id TEXT PRIMARY KEY REFERENCES stores(id) ON DELETE CASCADE, code_hash TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS ai_spend(
+    day TEXT NOT NULL, store_id TEXT NOT NULL, micro_usd INTEGER NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(day, store_id)
+  );
   CREATE TABLE IF NOT EXISTS merchant_reports(
     store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
     period TEXT NOT NULL, fingerprint TEXT NOT NULL, report TEXT NOT NULL, created INTEGER NOT NULL,
@@ -65,6 +83,9 @@ if (!db.prepare('PRAGMA table_info(receipts)').all().some(({ name }) => name ===
 if (!db.prepare('PRAGMA table_info(receipts)').all().some(({ name }) => name === 'first_month_discount')) {
   db.exec('ALTER TABLE receipts ADD COLUMN first_month_discount INTEGER NOT NULL DEFAULT 0');
 }
+if (!db.prepare('PRAGMA table_info(kiosks)').all().some(({ name }) => name === 'device_id')) {
+  db.exec('ALTER TABLE kiosks ADD COLUMN device_id TEXT');
+}
 if (!db.prepare('PRAGMA table_info(menu_overrides)').all().some(({ name }) => name === 'recommended')) {
   db.exec('ALTER TABLE menu_overrides ADD COLUMN recommended INTEGER NOT NULL DEFAULT 0 CHECK(recommended IN (0,1))');
 }
@@ -76,7 +97,13 @@ const uid = () => randomBytes(12).toString('hex');
 const hash = (s) => createHash('sha256').update(s).digest('hex');
 const day = () => new Date().toISOString().slice(0, 10);
 const key = env.OPEN_KIOSK_AI_DISABLED === '1' ? '' : (env.OPENAI_API_KEY || '').trim();
-const aiModel = env.OPENAI_MODEL || 'gpt-4.1-mini';
+const aiModel = env.OPENAI_MODEL || 'gpt-5-mini';
+const budgets = budgetConfig(env);
+configureAI({ effort: env.OPENAI_REASONING_EFFORT });
+const DAY = 86400000;
+const ACCOUNT_IDLE = 30 * DAY;          // owner sessions slide: 30 days after last use
+const DEVICE_COOKIE_AGE = 400 * 86400;  // browsers cap cookie lifetime at 400 days
+const DEVICE_SESSION = 7 * DAY;         // a paired tablet's order session survives a closed weekend
 const audioModel = env.OPENAI_TRANSCRIBE_MODEL || 'gpt-transcribe';
 const secureCookie = env.OPEN_KIOSK_SECURE_COOKIES === '1' ? '; Secure' : '';
 const publicDir = join(root, 'public');
@@ -145,7 +172,25 @@ function merchant(req) {
   const token = cookieValue(req, 'ok_merchant');
   const row = token && db.prepare('SELECT stores.* FROM operators JOIN stores ON stores.id=operators.store_id WHERE operators.token_hash=? AND operators.expires>?').get(hash(token), now());
   if (!row) throw new AppError(401, '체험 계정을 먼저 만들어 주세요.', 'unauthorized');
+  if (hasAccount(row.id)) db.prepare('UPDATE operators SET expires=? WHERE token_hash=? AND expires<?').run(now() + ACCOUNT_IDLE, hash(token), now() + ACCOUNT_IDLE - DAY);
   return row;
+}
+const hasAccount = (storeId) => !!db.prepare('SELECT 1 FROM accounts WHERE store_id=?').get(storeId);
+function startOwnerSession(res, storeId) {
+  const token = randomBytes(32).toString('hex');
+  db.prepare('INSERT INTO operators(token_hash,store_id,expires) VALUES (?,?,?)').run(hash(token), storeId, now() + ACCOUNT_IDLE);
+  setCookie(res, 'ok_merchant', token, DEVICE_COOKIE_AGE);
+}
+function device(req) {
+  const token = cookieValue(req, 'ok_device');
+  return token ? db.prepare('SELECT * FROM devices WHERE token_hash=?').get(hash(token)) : null;
+}
+function optionalMerchant(req) { try { return merchant(req); } catch { return null; } }
+function aiBudgetStatus(storeId) {
+  const scope = storeLimit(budgets, { storeId, hasAccount: hasAccount(storeId) });
+  const prefix = scope.period === 'day' ? day() : day().slice(0, 7);
+  const spent = db.prepare("SELECT COALESCE(SUM(micro_usd),0) AS spent FROM ai_spend WHERE store_id=? AND day LIKE ? || '%'").get(storeId, prefix).spent;
+  return { period: scope.period, limit_usd: scope.limit / 1e6, spent_usd: spent / 1e6 };
 }
 function eligibleForKitOffer(storeId) {
   return !db.prepare("SELECT 1 FROM receipts WHERE store_id=? AND equipment='kit' LIMIT 1").get(storeId);
@@ -154,6 +199,7 @@ function kiosk(req) {
   const token = cookieValue(req, 'ok_kiosk');
   const row = token && db.prepare('SELECT * FROM kiosks WHERE token_hash=? AND expires>?').get(hash(token), now());
   if (!row) throw new AppError(401, '주문 세션이 만료됐어요. 다시 시작해 주세요.', 'session_expired');
+  if (row.device_id && row.expires < now() + DEVICE_SESSION - DAY) db.prepare('UPDATE kiosks SET expires=? WHERE token_hash=?').run(now() + DEVICE_SESSION, row.token_hash);
   return row;
 }
 function state(row) {
@@ -185,15 +231,27 @@ function saveCartChange(row, next, operations, recommendationId) {
     throw error;
   }
 }
-function reserveAI(req, row) {
+function reserveAI(req, row, kind) {
   if (!key) throw new AppError(503, 'AI 연결이 준비 중이에요. 화면·키보드로 주문할 수 있어요.', 'ai_not_configured');
   limit(`ai-session:${row.token_hash}`, 30, 3600000);
   limit(`ai-ip:${clientIp(req)}`, 80, 3600000);
   const date = day();
-  db.prepare('INSERT OR IGNORE INTO usage(day) VALUES (?)').run(date);
-  const limitPerDay = Math.max(1, Math.min(5000, Number(env.OPEN_KIOSK_DAILY_AI_LIMIT || 200)));
-  const result = db.prepare('UPDATE usage SET requests=requests+1 WHERE day=? AND requests<?').run(date, limitPerDay);
-  if (!result.changes) throw new AppError(429, '오늘의 AI 체험 한도에 도달했어요. 화면 주문을 이용해 주세요.', 'daily_limit');
+  const cost = budgets.unit[kind];
+  const scope = storeLimit(budgets, { storeId: row.store_id, hasAccount: hasAccount(row.store_id) });
+  const prefix = scope.period === 'day' ? date : date.slice(0, 7);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare('INSERT OR IGNORE INTO usage(day) VALUES (?)').run(date);
+    const limitPerDay = Math.max(1, Math.min(5000, Number(env.OPEN_KIOSK_DAILY_AI_LIMIT || 200)));
+    const result = db.prepare('UPDATE usage SET requests=requests+1 WHERE day=? AND requests<?').run(date, limitPerDay);
+    if (!result.changes) throw new AppError(429, '오늘의 AI 체험 한도에 도달했어요. 화면 주문을 이용해 주세요.', 'daily_limit');
+    const globalToday = db.prepare('SELECT COALESCE(SUM(micro_usd),0) AS n FROM ai_spend WHERE day=?').get(date).n;
+    const storeSpent = db.prepare("SELECT COALESCE(SUM(micro_usd),0) AS n FROM ai_spend WHERE store_id=? AND day LIKE ? || '%'").get(row.store_id, prefix).n;
+    const verdict = checkBudget({ cost, globalToday, storeSpent, storeBudget: scope, globalDaily: budgets.globalDaily });
+    if (!verdict.ok) throw new AppError(429, verdict.message, verdict.code);
+    db.prepare('INSERT INTO ai_spend(day,store_id,micro_usd,calls) VALUES (?,?,?,1) ON CONFLICT(day,store_id) DO UPDATE SET micro_usd=micro_usd+excluded.micro_usd, calls=calls+1').run(date, row.store_id, cost);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 function parseOrder(o) { return { ...o, lines: JSON.parse(o.lines) }; }
 
@@ -258,7 +316,96 @@ async function handle(req, res) {
       }
       if (method === 'GET' && path === '/api/merchant/me') {
         const store = merchant(req);
-        return json(res, 200, { store, kit_offer_eligible: eligibleForKitOffer(store.id) });
+        const account = db.prepare('SELECT email FROM accounts WHERE store_id=?').get(store.id);
+        return json(res, 200, { store, kit_offer_eligible: eligibleForKitOffer(store.id), account: account ? { email: account.email } : null });
+      }
+      if (method === 'POST' && path === '/api/auth/register') {
+        limit(`register:${clientIp(req)}`, 10, 3600000);
+        const body = await readBody(req);
+        const creds = checkCredentials(body);
+        if (creds.error) throw new AppError(400, creds.error, 'invalid_credentials');
+        if (body.privacy_consent !== true) throw new AppError(400, '개인정보 수집·이용에 동의해 주세요.', 'consent_required');
+        const current = optionalMerchant(req);
+        const convert = current && current.id !== 'demo' && !hasAccount(current.id) ? current : null;
+        const storeName = typeof body.store_name === 'string' ? body.store_name.trim() : '';
+        if (!convert && (storeName.length < 1 || storeName.length > 40)) throw new AppError(400, '매장 이름을 1~40자로 입력해 주세요.', 'invalid_store_name');
+        const passwordHash = await hashPassword(creds.password);
+        const storeId = convert ? convert.id : uid();
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          if (db.prepare('SELECT 1 FROM accounts WHERE email=?').get(creds.email)) throw new AppError(409, '이미 가입된 이메일이에요. 로그인해 주세요.', 'email_taken');
+          if (!convert) db.prepare('INSERT INTO stores(id,name,created) VALUES (?,?,?)').run(storeId, storeName, now());
+          else if (storeName) db.prepare('UPDATE stores SET name=? WHERE id=?').run(storeName, storeId);
+          db.prepare('INSERT INTO accounts(id,email,password_hash,store_id,created) VALUES (?,?,?,?,?)').run(uid(), creds.email, passwordHash, storeId, now());
+          db.prepare('DELETE FROM operators WHERE store_id=?').run(storeId);
+          startOwnerSession(res, storeId);
+          db.exec('COMMIT');
+        } catch (e) { db.exec('ROLLBACK'); throw e; }
+        return json(res, 201, { store_id: storeId, converted: !!convert });
+      }
+      if (method === 'POST' && path === '/api/auth/login') {
+        limit(`login:${clientIp(req)}`, 20, 900000);
+        const body = await readBody(req);
+        const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+        const password = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
+        const account = db.prepare('SELECT * FROM accounts WHERE email=?').get(email);
+        const valid = await verifyPassword(password, account?.password_hash || decoyHash);
+        const fail = new AppError(401, '이메일 또는 비밀번호를 확인해 주세요.', 'login_failed');
+        if (!account) throw fail;
+        if (account.locked_until > now()) throw new AppError(429, '로그인 시도가 많았어요. 15분 뒤 다시 시도해 주세요.', 'login_locked');
+        if (!valid) {
+          const failed = account.failed + 1;
+          db.prepare('UPDATE accounts SET failed=?, locked_until=? WHERE id=?').run(failed >= 10 ? 0 : failed, failed >= 10 ? now() + 900000 : 0, account.id);
+          throw fail;
+        }
+        db.prepare('UPDATE accounts SET failed=0, locked_until=0 WHERE id=?').run(account.id);
+        startOwnerSession(res, account.store_id);
+        return json(res, 200, { store_id: account.store_id });
+      }
+      if (method === 'POST' && path === '/api/merchant/devices/code') {
+        const store = merchant(req); await readBody(req);
+        limit(`pair-code:${store.id}`, 20, 3600000);
+        let code;
+        for (let i = 0; i < 5; i++) {
+          code = String(randomInt(0, 1000000)).padStart(6, '0');
+          try { db.prepare('INSERT INTO pairing_codes(store_id,code_hash,expires) VALUES (?,?,?) ON CONFLICT(store_id) DO UPDATE SET code_hash=excluded.code_hash, expires=excluded.expires').run(store.id, hash('pair:' + code), now() + 600000); break; }
+          catch { code = null; }
+        }
+        if (!code) throw new AppError(503, '연결 코드를 만들지 못했어요. 다시 시도해 주세요.');
+        return json(res, 201, { code, expires_in: 600 });
+      }
+      if (method === 'GET' && path === '/api/merchant/devices') {
+        const store = merchant(req);
+        return json(res, 200, { devices: db.prepare('SELECT id,name,created,last_seen FROM devices WHERE store_id=? ORDER BY created').all(store.id), requires_device: hasAccount(store.id), ai_budget: aiBudgetStatus(store.id) });
+      }
+      if (method === 'POST' && path === '/api/merchant/devices/revoke') {
+        const store = merchant(req); const body = await readBody(req);
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.prepare('DELETE FROM kiosks WHERE device_id=? AND store_id=?').run(String(body.id || ''), store.id);
+          db.prepare('DELETE FROM devices WHERE id=? AND store_id=?').run(String(body.id || ''), store.id);
+          db.exec('COMMIT');
+        } catch (e) { db.exec('ROLLBACK'); throw e; }
+        return json(res, 200, { ok: true });
+      }
+      if (method === 'POST' && path === '/api/kiosk/pair') {
+        limit(`pair:${clientIp(req)}`, 10, 900000);
+        limit('pair:all', 200, 900000);
+        const body = await readBody(req);
+        const code = typeof body.code === 'string' ? body.code.replace(/\s/g, '') : '';
+        const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 40) : '매장 키오스크';
+        if (!/^\d{6}$/.test(code)) throw new AppError(400, '6자리 연결 코드를 입력해 주세요.', 'invalid_code');
+        const pairing = db.prepare('SELECT * FROM pairing_codes WHERE code_hash=? AND expires>?').get(hash('pair:' + code), now());
+        if (!pairing) throw new AppError(400, '연결 코드가 맞지 않거나 만료됐어요. 매장 운영 화면에서 새 코드를 받아 주세요.', 'invalid_code');
+        const token = randomBytes(32).toString('hex');
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.prepare('DELETE FROM pairing_codes WHERE store_id=?').run(pairing.store_id);
+          db.prepare('INSERT INTO devices(id,token_hash,store_id,name,created,last_seen) VALUES (?,?,?,?,?,?)').run(uid(), hash(token), pairing.store_id, name, now(), now());
+          db.exec('COMMIT');
+        } catch (e) { db.exec('ROLLBACK'); throw e; }
+        res.setHeader('Set-Cookie', [`ok_device=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${DEVICE_COOKIE_AGE}${secureCookie}`, `ok_kiosk=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureCookie}`]);
+        return json(res, 201, { store: db.prepare('SELECT id,name FROM stores WHERE id=?').get(pairing.store_id) });
       }
       if (method === 'POST' && path === '/api/auth/logout') {
         const token = cookieValue(req, 'ok_merchant');
@@ -304,7 +451,7 @@ async function handle(req, res) {
         const orders = db.prepare('SELECT id,number,lines,total,status,created FROM orders WHERE store_id=? ORDER BY created DESC LIMIT 30').all(store.id).map(parseOrder);
         const help = db.prepare("SELECT id,status,created FROM help_requests WHERE store_id=? AND status='waiting' ORDER BY created DESC LIMIT 20").all(store.id);
         const latestQuote = db.prepare('SELECT plan,amount,equipment,equipment_amount,first_month_discount,created FROM receipts WHERE store_id=? ORDER BY created DESC,rowid DESC LIMIT 1').get(store.id);
-        return json(res, 200, { store, orders, help, latestQuote, products: productsFor(store.id), kiosk_path: `/kiosk?store=${store.id}`, demo: true });
+        return json(res, 200, { store, orders, help, latestQuote, products: productsFor(store.id), kiosk_path: `/kiosk?store=${store.id}`, account: db.prepare('SELECT email FROM accounts WHERE store_id=?').get(store.id) || null, ai_budget: aiBudgetStatus(store.id), demo: !hasAccount(store.id) });
       }
       if (method === 'GET' && path === '/api/merchant/analytics') {
         const store = merchant(req);
@@ -328,7 +475,7 @@ async function handle(req, res) {
         const evidence = evidenceFor(analytics);
         if (!evidence.length) throw new AppError(409, '추천이나 체험 주문 기록을 만든 뒤 보고서를 생성해 주세요.', 'report_no_data');
         if (!key) throw new AppError(503, 'AI 보고서 생성 연결을 사용할 수 없어요.', 'ai_not_configured');
-        reserveAI(req, { token_hash: `report:${store.id}` });
+        reserveAI(req, { token_hash: `report:${store.id}`, store_id: store.id }, 'report');
         const result = await generateMerchantReport({
           key, model: aiModel, evidence,
           analytics: { ...analytics, combos: analytics.combos.slice(0, 8) },
@@ -394,22 +541,29 @@ async function handle(req, res) {
         if (body.confirm !== 'DELETE_DEMO') throw new AppError(400, '체험 데이터 삭제를 확인해 주세요.');
         db.exec('BEGIN IMMEDIATE');
         try {
-          for (const table of ['operators', 'kiosks', 'menu_overrides', 'orders', 'help_requests', 'receipts']) db.prepare(`DELETE FROM ${table} WHERE store_id=?`).run(store.id);
+          for (const table of ['operators', 'kiosks', 'menu_overrides', 'orders', 'help_requests', 'receipts', 'accounts', 'devices', 'pairing_codes']) db.prepare(`DELETE FROM ${table} WHERE store_id=?`).run(store.id);
           db.prepare('DELETE FROM stores WHERE id=?').run(store.id); db.exec('COMMIT');
         } catch (e) { db.exec('ROLLBACK'); throw e; }
         setCookie(res, 'ok_merchant', '', 0); return json(res, 200, { ok: true });
       }
       if (method === 'POST' && path === '/api/kiosk/bootstrap') {
         const body = await readBody(req);
-        const storeId = typeof body.store === 'string' && /^[a-z0-9]{1,30}$/.test(body.store) ? body.store : 'demo';
+        const paired = device(req);
+        const requested = typeof body.store === 'string' && /^[a-z0-9]{1,30}$/.test(body.store) ? body.store : null;
+        const storeId = requested || paired?.store_id || 'demo';
         if (!db.prepare('SELECT id FROM stores WHERE id=?').get(storeId)) throw new AppError(404, '이 체험 매장은 종료됐어요. 기본 데모 매장을 이용해 주세요.');
+        // A store with an owner account takes orders only on tablets the owner paired (or the owner's own signed-in browser).
+        const deviceId = paired?.store_id === storeId ? paired.id : null;
+        if (hasAccount(storeId) && !deviceId && optionalMerchant(req)?.id !== storeId) throw new AppError(403, '이 기기는 아직 매장 키오스크로 연결되지 않았어요.', 'device_required');
+        if (deviceId) db.prepare('UPDATE devices SET last_seen=? WHERE id=?').run(now(), deviceId);
         const current = cookieValue(req, 'ok_kiosk');
         const found = current && db.prepare('SELECT * FROM kiosks WHERE token_hash=? AND store_id=? AND expires>?').get(hash(current), storeId, now());
         if (found) return json(res, 200, state(found));
         limit(`bootstrap:${clientIp(req)}`, 60, 3600000);
         const token = randomBytes(32).toString('hex');
-        db.prepare('INSERT INTO kiosks(token_hash,store_id,expires) VALUES (?,?,?)').run(hash(token), storeId, now() + 86400000);
-        setCookie(res, 'ok_kiosk', token, 86400);
+        const lifetime = deviceId ? DEVICE_SESSION : DAY;
+        db.prepare('INSERT INTO kiosks(token_hash,store_id,expires,device_id) VALUES (?,?,?,?)').run(hash(token), storeId, now() + lifetime, deviceId);
+        setCookie(res, 'ok_kiosk', token, lifetime / 1000);
         return json(res, 201, state(db.prepare('SELECT * FROM kiosks WHERE token_hash=?').get(hash(token))));
       }
       if (method === 'GET' && path === '/api/kiosk/state') return json(res, 200, state(kiosk(req)));
@@ -444,7 +598,7 @@ async function handle(req, res) {
           const updated = changed ? saveCartChange(row, applyOperations(cart, direct.operations, products), direct.operations) : row;
           return json(res, 200, { ...state(updated), reply: direct.reply, navigation: direct.navigation, review: direct.review, recommendations: [], presentation: {}, changed, source: 'menu' });
         }
-        reserveAI(req, row);
+        reserveAI(req, row, 'interpret');
         const result = await interpret({ key, model: aiModel, text: body.text, cart: cartForDisplay(cart), products, language: body.language, context: body.context });
         const fresh = kiosk(req); checkRevision(fresh, body.revision);
         const freshProducts = productsFor(fresh.store_id);
@@ -461,7 +615,7 @@ async function handle(req, res) {
         const cacheKey = hash(body.language + ':' + body.text); const cached = speechCache.get(cacheKey);
         let bytes = cached?.expires > now() ? cached.bytes : null;
         if (!bytes) {
-          reserveAI(req,row); bytes = await synthesize({key,model:env.OPENAI_SPEECH_MODEL || 'gpt-4o-mini-tts',text:body.text,language:body.language});
+          reserveAI(req, row, 'speech'); bytes = await synthesize({key,model:env.OPENAI_SPEECH_MODEL || 'gpt-4o-mini-tts',text:body.text,language:body.language});
           if (speechCache.size >= 16) speechCache.delete(speechCache.keys().next().value);
           speechCache.set(cacheKey,{bytes,expires:now()+300000});
           setTimeout(() => { if (speechCache.get(cacheKey)?.expires <= now()) speechCache.delete(cacheKey); },300001).unref();
@@ -473,7 +627,7 @@ async function handle(req, res) {
         if (req.headers['x-audio-consent'] !== '1') throw new AppError(400, '음성 전송 안내에 동의한 뒤 녹음해 주세요.');
         const bytes = await readBody(req, 4 * 1024 * 1024, true);
         if (bytes.length < 100) throw new AppError(400, '녹음이 너무 짧아요. 다시 녹음해 주세요.');
-        reserveAI(req, row);
+        reserveAI(req, row, 'transcribe');
         const text = await transcribe({ key, model: audioModel, bytes, type: req.headers['content-type'] || '', language: req.headers['x-kiosk-language'] });
         return json(res, 200, { text, source: 'openai' });
       }
@@ -505,7 +659,7 @@ async function handle(req, res) {
       throw new AppError(404, '요청한 기능을 찾지 못했어요.');
     }
     if (!['GET', 'HEAD'].includes(method)) throw new AppError(405, '지원하지 않는 요청이에요.');
-    const pages = ['/', '/pricing', '/signup', '/checkout', '/dashboard', '/kiosk', '/tour', '/privacy', '/accessibility'];
+    const pages = ['/', '/pricing', '/signup', '/login', '/checkout', '/dashboard', '/kiosk', '/kiosk/pair', '/tour', '/privacy', '/accessibility'];
     let relative = pages.includes(path) ? 'index.html' : decodeURIComponent(path).replace(/^\//, '');
     if (!/^(index\.html|favicon\.svg|style\.css|kiosk\.css|menu-information\.css|js\/[a-z-]+\.js|media\/voice-order-demo\.(mp4|jpg|vtt)|media\/voice-sample-0[1-4]\.mp3|media\/menu-sample-0[1-3]\.mp3)$/.test(relative)) throw new AppError(404, '페이지를 찾지 못했어요.');
     const file = join(publicDir, relative);
@@ -540,7 +694,9 @@ async function handle(req, res) {
 const cleanup = setInterval(() => {
   db.prepare('DELETE FROM kiosks WHERE expires<?').run(now());
   db.prepare('DELETE FROM operators WHERE expires<?').run(now());
-  const old = db.prepare("SELECT id FROM stores WHERE id!='demo' AND created<? AND id NOT IN (SELECT store_id FROM operators)").all(now() - 7 * 86400000);
+  db.prepare('DELETE FROM pairing_codes WHERE expires<?').run(now());
+  // Trial stores expire; stores with an owner account are never removed by cleanup.
+  const old = db.prepare("SELECT id FROM stores WHERE id!='demo' AND created<? AND id NOT IN (SELECT store_id FROM operators) AND id NOT IN (SELECT store_id FROM accounts)").all(now() - 7 * 86400000);
   for (const { id } of old) {
     for (const table of ['kiosks', 'menu_overrides', 'orders', 'help_requests', 'receipts']) db.prepare(`DELETE FROM ${table} WHERE store_id=?`).run(id);
     db.prepare('DELETE FROM stores WHERE id=?').run(id);

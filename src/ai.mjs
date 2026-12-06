@@ -6,6 +6,17 @@ import { recentTurns, utteranceLanguage } from '../public/js/conversation.js';
 import { buildMonthlyReport, monthlyEditorialFields, monthlyReportFacts } from './monthly-report.mjs';
 
 const nullableString = { type: ['string', 'null'] };
+
+// Reasoning models (gpt-5 family, o-series) spend output tokens on reasoning. Keep effort low for a
+// kiosk that must answer in about a second, and give them extra output budget so answers are not cut.
+let reasoningEffort = 'minimal';
+export function configureAI({ effort } = {}) { if (typeof effort === 'string' && effort) reasoningEffort = effort; }
+export const isReasoningModel = (model) => /^(gpt-5|o\d)/.test(String(model));
+export function textOptions(model, maxOutput) {
+  return isReasoningModel(model)
+    ? { model, store: false, max_output_tokens: maxOutput + 2000, reasoning: { effort: reasoningEffort } }
+    : { model, store: false, max_output_tokens: maxOutput };
+}
 export const intentSchema = {
   type: 'object', additionalProperties: false,
   required: ['reply', 'clarification', 'review', 'operations', 'presentation', 'navigation', 'recommendations'],
@@ -87,7 +98,7 @@ text_delta/image_delta는 확대 1, 축소 -1, 변경 없음 0. 글씨만 요청
 주문 확정·결제·완료 요청은 review=true로 확인 화면만 열도록 한다. 실제 확정·결제 권한은 없다.
 필요없는 nullable 필드는 null로 채운다. reply는 최대 100자 정도로 간결하게. 사용자에게 내부 ID나 구현 상세를 말하지 않는다.`;
   const result = await provider('responses', key, {
-    model, store: false, max_output_tokens: 1400,
+    ...textOptions(model, 1400),
     instructions,
     input: JSON.stringify({ language, menu: products.map((p) => ({ id: p.id, name: productName(p, language), canonical_name: p.name, aliases: p.aliases, category: p.category, description: p.description, tags: p.tags, unit: p.unit, price: p.price, temperatures: p.temperatures, addons: p.addons, available: p.available })), ...(storePicks.length ? { store_recommendation_ids: storePicks } : {}), cart, recent_turns: recentTurns(context), request: text }),
     text: { format: { type: 'json_schema', name: 'kiosk_order_intent', strict: true, schema: intentSchema } },
@@ -119,7 +130,7 @@ const monthlyReportSchema = {
 
 async function generateMonthlyReport({ key, model, analytics }) {
   const result = await provider('responses', key, {
-    model, store: false, max_output_tokens: 1350,
+    ...textOptions(model, 1350),
     instructions: `소규모 카페 점주에게 한국어 월간 운영 보고서의 제목과 다음 달 실행 계획을 쓴다. 앱이 집계 사실과 수치 비교를 표시한다. 관찰 결과를 다시 설명하거나 수치와 날짜를 만들지 않는다.
 headline은 점주가 우선할 행동을 짧게 제안한다. first_step과 next_step은 다음 달 초와 중·후반에 실행하거나 관찰할 서로 다른 일이다. 시기는 앱이 표시하므로 단계 설명에서는 생략한다. 관련 메뉴나 시간대를 집계에서 찾을 수 있으면 구체적으로 쓰고 한 번에 바꿀 조건은 하나로 좁힌다. 안내가 적으면 비슷한 조건의 기록을 먼저 모은다. 각각 first_metric, next_metric에 화면에서 확인할 확정 주문 건수, 주문액, 평균 주문액, 메뉴 수량, 카드 안내·담기·주문 포함 중 관련 지표를 적는다. 관찰이 필요한 단계에서는 어떤 화면이나 선택을 지켜볼지 설명한다.
 점주는 메뉴 관리에서 추천 우선 설정을 바꿀 수 있고 최근 주문과 판매 리포트를 볼 수 있다. 그 밖의 제품 기능이나 화면을 만들어내지 않는다. 모든 금액은 결제 없는 체험 주문액이다. 재고, 원가, 현장 이용자 특성, 재방문, 외부 매출, 고객 수와 방문객 대비 주문 완료율은 관측 범위 밖이다. 추천 카드 집계를 매출 증가의 원인으로 쓰지 않는다. 예산과 손님의 주문 조건은 유지한다. 항목마다 구체적으로 1~2문장 쓴다.`,
@@ -138,7 +149,7 @@ headline은 점주가 우선할 행동을 짧게 제안한다. first_step과 nex
 export async function generateMerchantReport({ key, model, analytics, evidence }) {
   if (analytics.period === 'month') return generateMonthlyReport({ key, model, analytics });
   const result = await provider('responses', key, {
-    model, store: false, max_output_tokens: 850,
+    ...textOptions(model, 850),
     instructions: `한국어로 소규모 카페 점주에게 짧은 운영 보고서를 작성한다. 제공된 집계만 사용한다. 주문 금액은 체험 주문액이다. 자료의 기간과 관찰 범위를 지킨다. 직전 기간 자료가 없거나 통계에 고객 특성, 원가, 재고가 없으면 추측하지 않는다. 단골, 신규 고객, 재방문, 할인 효과를 관찰한 것처럼 쓰지 않는다. 전환율은 관찰 결과이고 추천에 의한 증가로 주장하지 않는다.
 가장 관련 있는 evidence 하나를 골라 evidence_id로 돌려준다. 서버가 이 근거의 수치를 그대로 표시하므로 본문에 정확한 집계 수치를 반복하거나 숫자를 새로 계산하지 않는다. evidence의 small이 true이면 추가 관찰을 제안한다.
 headline은 짧은 제목이다. observation은 눈에 띈 사실 한 가지이며 추정 원인을 단정하지 않는다. action은 다음 주나 다음 달에 점주가 해볼 수 있는 변경 또는 관찰 한 가지다. followup은 다음에 확인할 지표다. 손님이 요청한 예산과 조건은 유지한다. 한국어로 각각 1~2문장 이내로 쓴다.`,

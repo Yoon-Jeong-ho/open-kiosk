@@ -9,7 +9,7 @@ const actionNames = { preparing: '준비 시작하기', ready: '준비 완료로
 
 export function signup(config) {
   const plan = chosenPlan(config);
-  return `<section class="onboarding section-width"><div class="onboarding-story"><div class="eyebrow">HELLO, YOUR OPEN STORE</div><h1>열린 매장의 시작,<br>직접 경험해 보세요.</h1><p>가상 매장을 고르면 체험 계정이 만들어져요.<br>개인정보를 입력할 필요가 없습니다.</p><div class="onboarding-art"><div class="store-front"><div class="store-awning"><i></i><i></i><i></i><i></i><i></i></div><div class="store-front-label">YOUR NEXT<br>OPEN STORE<span>✳</span></div><div class="store-door"></div></div><div class="onboarding-sticker">READY WHEN<br>YOU ARE ↗</div></div></div><form id="signup-form" class="form-card"><span class="step-overline">STEP 01 OF 02</span><h2>나의 체험 매장 고르기</h2><p class="muted">준비된 가상 매장 중 하나를 선택해 주세요.</p><fieldset class="preset-options"><legend class="sr-only">가상 매장</legend>${config.presets.map((p, i) => `<label class="preset-option"><input type="radio" name="preset" value="${e(p.id)}" ${i ? '' : 'checked'} required><span class="preset-avatar preset-${i}">${icon('coffee')}</span><span><strong>${e(p.name)}</strong><small>${e(p.subtitle)}</small></span><span class="radio-indicator"></span></label>`).join('')}</fieldset><div class="selected-plan"><div>${icon('card')} 선택한 체험 요금제</div><strong>${e(plan.name)} <span>${won(plan.price)}원 / 월</span></strong><a href="/pricing">변경하기</a></div><label class="check-field"><input type="checkbox" name="acknowledged" required><span>교육용 가상 계정이며 실제 개인정보를 등록하지 않는 체험임을 확인했습니다.</span></label><p id="signup-error" class="form-error" role="alert"></p><button class="btn btn-dark full-width" type="submit">체험 계정 만들기 ${icon('arrow')}</button><p class="form-footnote">실명·이메일·전화번호·비밀번호를 받지 않아요.<br>계정은 이 브라우저에 연결되고 7일 후 만료됩니다.</p><a class="subtle-link" href="/privacy">체험 데이터 안내</a></form></section>`;
+  return `<section class="onboarding section-width"><div class="onboarding-story"><div class="eyebrow">HELLO, YOUR OPEN STORE</div><h1>열린 매장의 시작,<br>직접 경험해 보세요.</h1><p>가상 매장을 고르면 체험 계정이 만들어져요.<br>개인정보를 입력할 필요가 없습니다.</p><div class="onboarding-art"><div class="store-front"><div class="store-awning"><i></i><i></i><i></i><i></i><i></i></div><div class="store-front-label">YOUR NEXT<br>OPEN STORE<span>✳</span></div><div class="store-door"></div></div><div class="onboarding-sticker">READY WHEN<br>YOU ARE ↗</div></div></div><form id="signup-form" class="form-card"><span class="step-overline">STEP 01 OF 02</span><h2>나의 체험 매장 고르기</h2><p class="muted">준비된 가상 매장 중 하나를 선택해 주세요.</p><fieldset class="preset-options"><legend class="sr-only">가상 매장</legend>${config.presets.map((p, i) => `<label class="preset-option"><input type="radio" name="preset" value="${e(p.id)}" ${i ? '' : 'checked'} required><span class="preset-avatar preset-${i}">${icon('coffee')}</span><span><strong>${e(p.name)}</strong><small>${e(p.subtitle)}</small></span><span class="radio-indicator"></span></label>`).join('')}</fieldset><div class="selected-plan"><div>${icon('card')} 선택한 체험 요금제</div><strong>${e(plan.name)} <span>${won(plan.price)}원 / 월</span></strong><a href="/pricing">변경하기</a></div><label class="check-field"><input type="checkbox" name="acknowledged" required><span>교육용 가상 계정이며 실제 개인정보를 등록하지 않는 체험임을 확인했습니다.</span></label><p id="signup-error" class="form-error" role="alert"></p><button class="btn btn-dark full-width" type="submit">체험 계정 만들기 ${icon('arrow')}</button><p class="form-footnote">실명·이메일·전화번호·비밀번호를 받지 않아요.<br>계정은 이 브라우저에 연결되고 7일 후 만료됩니다.</p><a class="subtle-link" href="/privacy">체험 데이터 안내</a><p class="form-footnote">실제 매장을 운영하시나요? <a href="/login?mode=register">매장 계정 만들기</a> · <a href="/login">로그인</a></p></form></section>`;
 }
 export function bindSignup(config, navigate) {
   let alive = true;
@@ -20,6 +20,34 @@ export function bindSignup(config, navigate) {
       await api('/api/auth/demo', { method: 'POST', body: { preset: data.get('preset'), demo_acknowledged: data.has('acknowledged') } });
       if (alive) navigate(`/checkout?plan=${chosenPlan(config).id}`);
     } catch (err) { if (alive) { $('#signup-error').textContent = err.message; button.disabled = false; } }
+  };
+  return () => { alive = false; };
+}
+
+export function login() {
+  const register = new URLSearchParams(location.search).get('mode') === 'register';
+  return `<section class="onboarding section-width"><div class="onboarding-story"><div class="eyebrow">${register ? 'OPEN YOUR STORE' : 'WELCOME BACK'}</div><h1>${register ? '내 매장 계정<br>만들기' : '매장 운영 화면<br>로그인'}</h1><p>${register ? '매장 계정은 브라우저가 바뀌어도 유지되고,<br>등록한 태블릿에서만 키오스크가 열립니다.' : '매장 계정의 이메일과 비밀번호로 로그인하세요.'}</p></div>
+  <form id="login-form" class="form-card" novalidate><span class="step-overline">${register ? 'STORE ACCOUNT' : 'SIGN IN'}</span><h2>${register ? '매장 정보와 로그인 정보' : '로그인'}</h2>
+    ${register ? '<label class="field"><span>매장 이름</span><input name="store_name" maxlength="40" autocomplete="organization" placeholder="체험 매장을 전환하면 비워 둬도 됩니다"></label>' : ''}
+    <label class="field"><span>이메일</span><input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+    <label class="field"><span>비밀번호${register ? ' (10자 이상)' : ''}</span><input name="password" type="password" autocomplete="${register ? 'new-password' : 'current-password'}" required minlength="${register ? 10 : 1}" maxlength="200"></label>
+    ${register ? '<label class="check-field"><input type="checkbox" name="consent" required><span>로그인을 위해 이메일 주소를 수집·이용하는 데 동의합니다. 계정을 삭제하면 즉시 함께 삭제됩니다. <a href="/privacy" target="_blank" rel="noopener">자세히</a></span></label>' : ''}
+    <p id="login-error" class="form-error" role="alert"></p>
+    <button class="btn btn-dark full-width" type="submit">${register ? '매장 계정 만들기' : '로그인'} ${icon('arrow')}</button>
+    <p class="form-footnote">${register ? '이미 계정이 있나요? <a href="/login">로그인</a>' : '처음이신가요? <a href="/login?mode=register">매장 계정 만들기</a> · <a href="/signup">가상 매장 체험</a>'}</p>
+  </form></section>`;
+}
+export function bindLogin(navigate) {
+  let alive = true;
+  const register = new URLSearchParams(location.search).get('mode') === 'register';
+  $('#login-form').onsubmit = async (event) => {
+    event.preventDefault(); const form = event.currentTarget; const button = $('button[type=submit]', form); button.disabled = true; $('#login-error').textContent = '';
+    const data = new FormData(form);
+    try {
+      if (register) await api('/api/auth/register', { method: 'POST', body: { store_name: data.get('store_name') || '', email: data.get('email'), password: data.get('password'), privacy_consent: data.has('consent') } });
+      else await api('/api/auth/login', { method: 'POST', body: { email: data.get('email'), password: data.get('password') } });
+      if (alive) navigate(register ? '/dashboard?tab=settings' : '/dashboard');
+    } catch (err) { if (alive) { $('#login-error').textContent = err.message; button.disabled = false; } }
   };
   return () => { alive = false; };
 }
@@ -105,7 +133,7 @@ export async function checkout(config, navigate, main) {
 export async function dashboard(config, navigate, main) {
   let alive = true; let current; let timer; let cleanupReports;
   const tab = ['orders', 'menu', 'reports', 'subscription', 'settings'].includes(new URLSearchParams(location.search).get('tab')) ? new URLSearchParams(location.search).get('tab') : 'orders';
-  const title = { orders: '주문 관리', menu: '메뉴 관리', reports: '판매 리포트', subscription: '구독 관리', settings: '체험 설정' }[tab];
+  const title = { orders: '주문 관리', menu: '메뉴 관리', reports: '판매 리포트', subscription: '구독 관리', settings: '계정·기기' }[tab];
   const renderOrders = (data) => {
     const orders = data.orders; const pending = orders.filter((o) => o.status !== 'completed');
     $('#dashboard-stats').innerHTML = `<article><span>표시된 체험 주문</span><strong>${orders.length}<small>건</small></strong><p>최근 최대 30건</p></article><article><span>준비 중인 주문</span><strong>${pending.length}<small>건</small></strong><p>전달 완료 전 주문</p></article><article><span>표시된 주문 금액</span><strong>${won(orders.reduce((n, o) => n + o.total, 0))}<small>원</small></strong><p>실제 결제·매출 아님</p></article>`;
@@ -117,7 +145,7 @@ export async function dashboard(config, navigate, main) {
     current = await api('/api/merchant/dashboard');
     if (location.pathname !== '/dashboard') return;
     const data = current;
-    main.innerHTML = `<div class="dashboard-layout"><aside class="dashboard-sidebar">${logo(true)}<div class="workspace-label">MY DEMO WORKSPACE</div><div class="workspace-store">${icon('store')}<div><b>${e(data.store.name)}</b><small>가상 매장 · 체험 계정</small></div></div><nav aria-label="운영 화면 메뉴">${[['orders', 'grid', '주문 관리'], ['menu', 'coffee', '메뉴 관리'], ['reports', 'grid', '판매 리포트'], ['subscription', 'card', '구독 관리'], ['settings', 'settings', '체험 설정']].map(([t, i, label]) => `<a class="${tab === t ? 'active' : ''}" href="/dashboard?tab=${t}" ${tab === t ? 'aria-current="page"' : ''}>${icon(i)}${label}</a>`).join('')}</nav><div class="sidebar-bottom"><a href="/">${icon('arrow')} 서비스 사이트</a><button id="logout-btn">${icon('logout')} 체험 로그아웃</button><p>실제 매장과 연결되지 않은<br>프로젝트 운영 데모입니다.</p></div></aside><div class="dashboard-main"><header class="dashboard-topbar"><span>${icon('store')} ${e(data.store.name)}</span><span class="demo-tag">DEMO WORKSPACE</span></header><section class="dashboard-content"><div class="dashboard-heading"><div><div class="eyebrow">YOUR STORE, AT A GLANCE</div><h1>${title}</h1><p>${tab === 'orders' ? '내 매장의 주문과 도움 요청을 확인해요.' : tab === 'menu' ? '가격, 판매 상태, 추천 우선 메뉴를 설정해요.' : tab === 'reports' ? '체험 주문과 추천 결과를 확인하고 다음 판매 계획을 세워요.' : tab === 'subscription' ? '가상 구독 상태를 확인하고 요금제를 체험해요.' : '이 브라우저에 연결된 가상 매장을 관리해요.'}</p></div><a class="btn btn-dark" href="${e(data.kiosk_path)}" target="_blank" rel="noopener">내 매장 키오스크 ${icon('diagonal')}</a></div><div id="dashboard-body"></div></section></div></div>`;
+    main.innerHTML = `<div class="dashboard-layout"><aside class="dashboard-sidebar">${logo(true)}<div class="workspace-label">${data.account ? 'MY STORE' : 'MY DEMO WORKSPACE'}</div><div class="workspace-store">${icon('store')}<div><b>${e(data.store.name)}</b><small>${data.account ? '매장 계정' : '가상 매장 · 체험 계정'}</small></div></div><nav aria-label="운영 화면 메뉴">${[['orders', 'grid', '주문 관리'], ['menu', 'coffee', '메뉴 관리'], ['reports', 'grid', '판매 리포트'], ['subscription', 'card', '구독 관리'], ['settings', 'settings', data.account ? '계정·기기' : '체험 설정']].map(([t, i, label]) => `<a class="${tab === t ? 'active' : ''}" href="/dashboard?tab=${t}" ${tab === t ? 'aria-current="page"' : ''}>${icon(i)}${label}</a>`).join('')}</nav><div class="sidebar-bottom"><a href="/">${icon('arrow')} 서비스 사이트</a><button id="logout-btn">${icon('logout')} ${data.account ? '로그아웃' : '체험 로그아웃'}</button><p>실제 매장과 연결되지 않은<br>프로젝트 운영 데모입니다.</p></div></aside><div class="dashboard-main"><header class="dashboard-topbar"><span>${icon('store')} ${e(data.store.name)}</span><span class="demo-tag">${data.account ? 'PILOT STORE' : 'DEMO WORKSPACE'}</span></header><section class="dashboard-content"><div class="dashboard-heading"><div><div class="eyebrow">YOUR STORE, AT A GLANCE</div><h1>${title}</h1><p>${tab === 'orders' ? '내 매장의 주문과 도움 요청을 확인해요.' : tab === 'menu' ? '가격, 판매 상태, 추천 우선 메뉴를 설정해요.' : tab === 'reports' ? '체험 주문과 추천 결과를 확인하고 다음 판매 계획을 세워요.' : tab === 'subscription' ? '가상 구독 상태를 확인하고 요금제를 체험해요.' : (data.account ? '매장 계정과 키오스크 기기, AI 사용량을 관리해요.' : '이 브라우저에 연결된 가상 매장을 관리해요.')}</p></div><a class="btn btn-dark" href="${e(data.kiosk_path)}" target="_blank" rel="noopener">내 매장 키오스크 ${icon('diagonal')}</a></div><div id="dashboard-body"></div></section></div></div>`;
     $('#logout-btn').onclick = async () => { await api('/api/auth/logout', { method: 'POST', body: {} }); navigate('/'); };
     if (tab === 'orders') {
       $('#dashboard-body').innerHTML = `<div class="dashboard-stats" id="dashboard-stats"></div><div id="help-list"></div><div class="orders-heading"><h2>최근 주문</h2><div><span class="muted small">5초마다 자동 갱신</span><button id="refresh-orders" class="icon-btn" aria-label="주문 새로고침">${icon('refresh')}</button></div></div><div id="order-list" class="order-grid"></div>`;
@@ -216,14 +244,44 @@ export async function dashboard(config, navigate, main) {
         <small>교육용 체험이며 장비 발송과 자동 결제는 없습니다.</small></article>`;
       if ($('#cancel-plan')) $('#cancel-plan').onclick = async () => { try { await api('/api/subscription/cancel', { method: 'POST', body: {} }); toast('가상 구독을 해지했어요.'); navigate('/dashboard?tab=subscription', true); } catch (err) { toast(err.message); } };
     } else {
-      $('#dashboard-body').innerHTML = `<article class="settings-panel"><h2>체험 계정 안내</h2><dl><div><dt>매장 이름</dt><dd>${e(data.store.name)}</dd></div><div><dt>연결 방식</dt><dd>이 브라우저의 세션 쿠키</dd></div><div><dt>개인정보 입력</dt><dd>이름·이메일·전화번호·비밀번호 없음</dd></div><div><dt>만료</dt><dd>생성 후 7일, 이후 주기적으로 정리</dd></div></dl><a href="/privacy" class="under-link">데이터 안내 보기 ${icon('diagonal')}</a></article><article class="settings-panel danger-panel"><h2>체험 데이터 삭제</h2><p>내 가상 매장의 주문·메뉴 설정·구독 데모 내역과 계정이 삭제됩니다.</p><button class="btn btn-outline" id="delete-account">내 체험 매장 삭제하기</button></article>`;
+      const account = data.account;
+      const budget = data.ai_budget;
+      const accountPanel = account
+        ? `<article class="settings-panel"><h2>매장 계정</h2><dl><div><dt>매장 이름</dt><dd>${e(data.store.name)}</dd></div><div><dt>로그인 이메일</dt><dd>${e(account.email)}</dd></div><div><dt>로그인 유지</dt><dd>마지막 사용 후 30일</dd></div><div><dt>데이터 보관</dt><dd>계정을 삭제할 때까지 유지</dd></div></dl></article>`
+        : `<article class="settings-panel"><h2>체험 계정 안내</h2><dl><div><dt>매장 이름</dt><dd>${e(data.store.name)}</dd></div><div><dt>연결 방식</dt><dd>이 브라우저의 세션 쿠키</dd></div><div><dt>만료</dt><dd>생성 후 7일, 이후 주기적으로 정리</dd></div></dl>
+          <form id="convert-form" class="convert-form" novalidate><h3>이 매장을 계속 쓰려면 매장 계정으로 전환하세요</h3><p class="muted small">메뉴·주문·리포트를 그대로 옮기고, 7일 후에도 삭제되지 않아요.</p>
+            <label class="field"><span>이메일</span><input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+            <label class="field"><span>비밀번호 (10자 이상)</span><input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="200"></label>
+            <label class="check-field"><input type="checkbox" name="consent" required><span>로그인을 위해 이메일 주소를 수집·이용하는 데 동의합니다.</span></label>
+            <p class="form-error" role="alert" id="convert-error"></p><button class="btn btn-dark" type="submit">매장 계정으로 전환</button></form></article>`;
+      const budgetPanel = budget ? `<article class="settings-panel"><h2>AI 사용량</h2><p>${budget.period === 'day' ? '오늘' : '이번 달'} 예상 사용액 <b>$${budget.spent_usd.toFixed(2)}</b> / 한도 $${budget.limit_usd.toFixed(2)}</p><p class="muted small">한도에 도달하면 이 매장의 음성·AI 기능만 멈추고 화면 주문은 계속 동작해요. 금액은 호출당 추정치예요.</p></article>` : '';
+      $('#dashboard-body').innerHTML = `${accountPanel}<article class="settings-panel"><h2>키오스크 기기</h2><p>${account ? '매장 계정의 키오스크는 연결한 기기에서만 열려요.' : '체험 매장은 링크만으로 열리지만, 기기를 미리 연결해 둘 수 있어요.'} 태블릿에서 <b>${e(location.origin)}/kiosk/pair</b>를 열고 연결 코드를 입력하세요.</p><div class="button-row"><button class="btn btn-dark" id="pair-code-btn">연결 코드 만들기</button><output id="pair-code" class="pair-code" aria-live="polite"></output></div><ul id="device-list" class="device-list"><li class="muted">기기 목록을 불러오는 중…</li></ul></article>${budgetPanel}<article class="settings-panel danger-panel"><h2>${account ? '매장 계정 삭제' : '체험 데이터 삭제'}</h2><p>이 매장의 주문·메뉴 설정·구독 데모 내역${account ? '·계정·연결 기기' : '과 계정'}이 삭제됩니다.</p><button class="btn btn-outline" id="delete-account">${account ? '매장 계정 삭제하기' : '내 체험 매장 삭제하기'}</button></article>`;
+      const loadDevices = async () => {
+        const { devices } = await api('/api/merchant/devices'); if (!alive) return;
+        $('#device-list').innerHTML = devices.length ? devices.map((d) => `<li><span><b>${e(d.name)}</b><small>마지막 접속 ${new Date(d.last_seen).toLocaleString('ko-KR')}</small></span><button class="btn btn-outline btn-sm" data-revoke="${e(d.id)}">연결 해제</button></li>`).join('') : '<li class="muted">연결된 기기가 없어요.</li>';
+      };
+      loadDevices().catch((err) => toast(err.message));
+      $('#pair-code-btn').onclick = async (event) => {
+        const button = event.currentTarget; button.disabled = true;
+        try { const { code } = await api('/api/merchant/devices/code', { method: 'POST', body: {} }); $('#pair-code').textContent = `${code.slice(0, 3)} ${code.slice(3)} · 10분 동안 유효`; }
+        catch (err) { toast(err.message); } finally { button.disabled = false; }
+      };
+      $('#device-list').onclick = async (event) => {
+        const button = event.target.closest('[data-revoke]'); if (!button) return; button.disabled = true;
+        try { await api('/api/merchant/devices/revoke', { method: 'POST', body: { id: button.dataset.revoke } }); toast('기기 연결을 해제했어요.'); await loadDevices(); } catch (err) { toast(err.message); button.disabled = false; }
+      };
+      if ($('#convert-form')) $('#convert-form').onsubmit = async (event) => {
+        event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); const button = $('button[type=submit]', form); button.disabled = true;
+        try { await api('/api/auth/register', { method: 'POST', body: { email: data.get('email'), password: data.get('password'), privacy_consent: data.has('consent') } }); toast('매장 계정으로 전환했어요.'); navigate('/dashboard?tab=settings', true); }
+        catch (err) { $('#convert-error').textContent = err.message; button.disabled = false; }
+      };
       $('#delete-account').onclick = () => {
         const d = dialog(`<div class="modal-heading">${icon('store')}<h2>체험 매장을 삭제할까요?</h2><p>이 가상 매장의 주문과 설정이 함께 삭제돼요.<br>다시 체험하려면 새 계정을 만들 수 있어요.</p></div><button class="btn btn-dark full-width" id="delete-confirm">체험 데이터 삭제</button><p class="form-error" role="alert" id="delete-error"></p>`);
         $('#delete-confirm', d).onclick = async (event) => { event.currentTarget.disabled = true; try { await api('/api/account/delete', { method: 'POST', body: { confirm: 'DELETE_DEMO' } }); d.close(); navigate('/'); toast('체험 데이터를 삭제했어요.'); } catch (err) { $('#delete-error', d).textContent = err.message; $('#delete-confirm', d).disabled = false; } };
       };
     }
   } catch (err) {
-    if (err.status === 401) { main.innerHTML = `<section class="section-width account-empty"><span class="empty-symbol">${icon('store')}</span><h1>나의 매장을<br>만나볼 시간이에요.</h1><p>이 브라우저에 연결된 체험 계정이 없어요.<br>가상 매장을 골라 개인정보 없이 시작해 보세요.</p><a href="/signup" class="btn btn-dark btn-lg">체험 계정 만들기 ${icon('arrow')}</a></section>`; }
+    if (err.status === 401) { main.innerHTML = `<section class="section-width account-empty"><span class="empty-symbol">${icon('store')}</span><h1>나의 매장을<br>만나볼 시간이에요.</h1><p>이 브라우저에 연결된 체험 계정이 없어요.<br>가상 매장을 골라 개인정보 없이 시작해 보세요.</p><div class="button-row"><a href="/signup" class="btn btn-dark btn-lg">체험 계정 만들기 ${icon('arrow')}</a><a href="/login" class="btn btn-outline btn-lg">매장 계정 로그인</a></div></section>`; }
     else main.innerHTML = errorPanel(err.message);
   }
   return () => { alive = false; clearInterval(timer); cleanupReports?.(); };
