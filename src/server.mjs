@@ -353,9 +353,10 @@ function kitchenOrders(storeId) {
   // (post-payment stores) and today's expired orders a late customer may still pay for.
   const actionable = `(status IN ('awaiting_payment','received','preparing','ready') OR (status='completed' AND paid_at IS NULL) OR (status='expired' AND business_day=?))`;
   const today = businessDay();
-  const active = db.prepare(`SELECT ${ORDER_FIELDS} FROM orders WHERE store_id=? AND ${actionable} ORDER BY created DESC,rowid DESC`).all(storeId, today);
+  const active = db.prepare(`SELECT ${ORDER_FIELDS} FROM orders WHERE store_id=? AND ${actionable} ORDER BY created ASC,rowid ASC`).all(storeId, today);
   const finished = db.prepare(`SELECT ${ORDER_FIELDS} FROM orders WHERE store_id=? AND NOT ${actionable} ORDER BY created DESC,rowid DESC LIMIT 30`).all(storeId, today);
-  return [...active, ...finished].map(parseOrder);
+  // `active` lets screens separate orders still to handle (oldest first) from finished ones (newest first).
+  return [...active.map((o) => ({ ...parseOrder(o), active: true })), ...finished.map((o) => ({ ...parseOrder(o), active: false }))];
 }
 // Closing reconciliation: what the kiosk took today vs. what staff confirmed as paid at the counter.
 function dailySettlement(storeId) {

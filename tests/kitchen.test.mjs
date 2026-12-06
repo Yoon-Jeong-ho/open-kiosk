@@ -124,6 +124,12 @@ test('counter payment, post-payment stores, expiry, cancellation, daily numbers 
     assert.deepEqual(numbers, Array.from({ length: 25 }, (_, i) => i + 1));
   });
 
+  await t.test('orders still to handle are listed oldest first, so a new order never shifts the buttons staff are about to press', async () => {
+    const open = (await dashboard()).orders.filter((o) => ['awaiting_payment', 'expired', 'received', 'preparing', 'ready'].includes(o.status));
+    assert.ok(open.length > 1);
+    for (let i = 1; i < open.length; i++) assert.ok(open[i - 1].created <= open[i].created);
+  });
+
   await t.test('an open kitchen screen hears about new orders immediately', async () => {
     const controller = new AbortController();
     const response = await fetch(base + '/api/merchant/stream', { headers: { Cookie: owner.cookie() }, signal: controller.signal });

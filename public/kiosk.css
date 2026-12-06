@@ -106,3 +106,38 @@
 .kitchen-note-form label{font-weight:650}
 .kitchen-note-form input{width:100%;min-height:48px;border:1px solid #ccd6c0;border-radius:8px;padding:9px 11px}
 .pay-instruction{font-size:15px;line-height:1.8;margin:0 0 8px}.pay-instruction b{font-size:24px}
+/* Phones, short screens and 200%+ browser zoom: the page scrolls instead of squeezing the menu into a sliver,
+   the cart stays pinned at the bottom, and the main button of a dialog stays in view (2026-12 blind test). */
+@media (max-width:700px),(max-height:560px){
+  .device-shell{height:auto;padding:6px 6px 14px}
+  .device-screen{height:auto;overflow:visible}
+  .device-screen .kiosk-app{height:auto}
+  .device-screen .kiosk-layout{display:flex;flex-direction:column;overflow:visible}
+  .device-screen .kiosk-selection{overflow:visible}
+  .device-screen .composer{order:1;margin-bottom:10px}.device-screen .category-tabs{order:2}.device-screen .kiosk-menu{order:3;flex:none;overflow:visible}
+  .device-screen .cart-panel,.device-screen .cart-lines{max-height:none;height:auto}
+  .device-screen .cart-jump{display:flex}
+  .device-screen .cart-panel{display:flex;flex-direction:column}.device-screen .cart-summary{border-left:0;border-top:1px solid var(--k-line);padding:12px}
+  .device-screen .assistant-box{height:auto;min-height:50px;overflow:visible}
+}
+.kiosk-modal #add-to-cart,.kiosk-modal #save-addons,.kiosk-modal #add-recommendation,.kiosk-modal #confirm-order{position:sticky;bottom:0;z-index:2;box-shadow:0 0 0 6px #fff,0 -14px 14px #fff}
+.kiosk-modal #add-to-cart:disabled,.kiosk-modal #add-recommendation:disabled{opacity:1;background:#6c766c;color:#fff;border-color:#6c766c}
+.kiosk-modal .product-modal-art{max-height:18dvh}
+@media (max-height:560px){.kiosk-modal .product-modal-art{display:none}.kiosk-modal{padding:20px 18px}}
+.kiosk-modal .product-modal-title{padding-right:40px}
+/* High contrast (forced colors): show what is selected with the system highlight colour, not only a tint that the system removes. */
+@media (forced-colors:active){
+  .kiosk-tools>button[aria-pressed=true],.category-tabs button[aria-pressed=true],.category-tabs button.active,.temperature-options input:checked+span,.view-settings-bottom button[aria-pressed=true],.addon-options label:has(input:checked){forced-color-adjust:none;background:Highlight;color:HighlightText;border:3px solid CanvasText}
+  .kiosk-app button,.kiosk-modal button,.temperature-options label>span,.addon-options label{border:1px solid ButtonText}
+  .kiosk-app :focus-visible,.kiosk-modal :focus-visible{outline:3px solid Highlight;outline-offset:2px}
+}
+/* Visitors who cannot read Korean look for a globe or the word "Language" (2026-12 blind test). */
+.language-picker{position:relative}.language-globe{position:absolute;left:10px;top:-9px;padding:0 5px;background:var(--k-panel);font-size:11px;font-weight:700;line-height:1.4;color:var(--k-ink);border-radius:4px;pointer-events:none;white-space:nowrap}
+/* Floor for small kiosk text: 12px at the default size (older customers read these labels too). */
+.device-screen .small-text-btn,.device-screen .cart-line-options .small-text-btn,.device-screen .cart-panel-head .small-text-btn,.device-screen .temp-pill,.device-screen .addon-pill,.device-screen .help-button,.device-screen .cart-empty b,.device-screen .cart-line-head h3,.device-screen .cart-line-bottom>strong,.voice-keyboard-toggle,.device-screen .composer-note,.device-screen .cart-panel-head h2>#cart-count{font-size:max(12px,calc(12px * var(--text-scale)))}
+.experience-demo,.experience-data,.experience-back{font-size:12px;color:#4f5a4d}
+.device-screen .assistant-box>.icon-btn,.device-screen .cart-line-head .icon-btn{min-width:44px;min-height:44px}
+/* Phones and zoomed pages: a slim bar keeps the total and the review button in reach; the full cart sits after the menu. */
+.cart-jump{display:none;position:sticky;bottom:0;z-index:4;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;background:var(--k-panel);border-top:1px solid var(--k-line);box-shadow:0 -8px 20px #1d2a2026}
+.cart-jump-view{flex:1;min-height:48px;text-align:left;background:transparent;border:1px solid var(--k-line);border-radius:8px;padding:8px 12px;color:var(--k-ink);font-size:max(14px,calc(14px * var(--text-scale)));font-weight:650}
+.cart-jump .btn{min-height:48px;font-size:max(14px,calc(14px * var(--text-scale)));white-space:nowrap}
