@@ -10,7 +10,7 @@
 
 | # | 문제 | 영향 | 처리 |
 | --- | --- | --- | --- |
-| 1 | 요청 제한이 `req.socket.remoteAddress` 기준. 리버스 프록시 뒤에서는 모든 방문자가 `127.0.0.1` | 가입 15회/시간, 키오스크 시작 60회/시간, API 400회/분이 **전 세계 공용 한도**가 됨. 한 명이 남용하면 모든 매장이 멈춤 | 0단계 완료 (`OPEN_KIOSK_TRUST_PROXY`) |
+| 1 | 요청 제한이 `req.socket.remoteAddress` 기준. 터널·리버스 프록시 뒤에서는 모든 방문자가 `127.0.0.1` | 가입 15회/시간, 키오스크 시작 60회/시간, API 400회/분이 **전 세계 공용 한도**가 됨. 한 명이 남용하면 모든 매장이 멈춤 | 0단계 완료 (`OPEN_KIOSK_TRUST_PROXY=cloudflare` 또는 `1`) |
 | 2 | 루프백 바인딩 시 Host가 `localhost`류가 아니면 403 | 프록시가 공개 도메인을 넘기면 전부 거부 | 0단계 완료 (`OPEN_KIOSK_PUBLIC_HOSTS`) |
 | 3 | HSTS 없음 | 첫 접속 HTTP 다운그레이드 여지 | 0단계 완료 (Secure 쿠키 켜면 HSTS 송출) |
 | 4 | 백업 없음. SQLite 한 파일이 유일한 원본 | 디스크·실수 한 번에 매장 데이터 전부 손실 | 0단계 스크립트 완료, 오프사이트는 1단계 |
@@ -24,34 +24,44 @@
 
 ## 2. 호스팅·도메인·HTTPS
 
-**권장: 서울 리전 소형 VPS 1대 + Caddy(자동 HTTPS) + systemd.**
-
-- 사양: 2 vCPU / 2 GB RAM / SSD 40 GB면 충분 (Node 단일 프로세스, SQLite, 외부 패키지 없음). 비용은 업체별로 월 1만 원 안팎으로 추정, 구매 전 확인.
-- 서울 리전을 고르는 이유: 음성 주문은 왕복 지연이 체감 품질. 매장(한국) ↔ 서버 거리를 줄임. OpenAI 호출은 어차피 해외.
-- 지금 쓰는 연구 서버는 상시 서비스·외부 공개가 허용되는지 확인되지 않았으므로 운영 서버로 쓰지 않습니다. 개발·발표용으로 유지.
-- 대안: 현재 서버를 유지하고 **Cloudflare Tunnel**로 포트를 열지 않고 공개. 비용이 거의 없지만 서버 정책 문제와 서버 가용성은 그대로 남습니다.
-
-구성:
+**결정 (2026-12-06): 지금 쓰는 서버 + Cloudflare Tunnel.** 서버에 들어오는 포트를 열지 않고, `cloudflared`가 Cloudflare로 나가는 연결을 맺어 공개 도메인의 HTTPS 요청을 루프백 `127.0.0.1:4188`로 전달합니다. 인증서는 Cloudflare가 관리합니다.
 
 ```
-매장 태블릿 ──HTTPS──▶ Caddy :443 (인증서 자동 발급·갱신)
-                         └─▶ 127.0.0.1:4188 Open Kiosk (systemd 사용자 서비스)
-                                 └─ .data/open-kiosk.sqlite ──매일 04:10──▶ .backups/ ──▶ 암호화 오프사이트
+매장 태블릿 ──HTTPS──▶ Cloudflare (인증서·DDoS 완화)
+                         └─터널(서버에서 바깥으로 연결)─▶ cloudflared ─▶ 127.0.0.1:4188 Open Kiosk
+                                                                         └─ .data/open-kiosk.sqlite ──매일 04:10──▶ .backups/ ──▶ 암호화 오프사이트
 ```
 
-서버 `.env` 공개 배포 값:
+**공개 전에 먼저 확인할 것 (팀)**
+
+- 이 서버에서 외부 공개 서비스를 상시 운영해도 되는지 서버 관리자(학과·연구실)에게 확인. 기관 보안 정책상 외부 터널 도구가 금지된 곳이 있습니다. 허용되지 않으면 서울 리전 소형 VPS로 옮기고, 같은 터널 설정을 그대로 씁니다.
+- 서버 재부팅·정기 점검 일정. 매장 영업시간과 겹치면 파일럿 중 가동률 목표를 못 지킵니다.
+
+**설정 순서**
+
+1. Cloudflare 계정(무료 요금제)에 도메인을 추가하고 네임서버를 Cloudflare로 변경.
+2. 서버에 `cloudflared` 설치 → `cloudflared tunnel login` → `cloudflared tunnel create open-kiosk` → `cloudflared tunnel route dns open-kiosk kiosk.<도메인>`.
+3. [`scripts/cloudflared-config.example.yml`](../scripts/cloudflared-config.example.yml)을 `~/.cloudflared/config.yml`로 복사해 도메인·자격 증명 경로를 채움.
+4. [`scripts/cloudflared.service`](../scripts/cloudflared.service)를 사용자 서비스로 등록하고 `loginctl enable-linger`로 로그아웃 후에도 유지.
+5. Cloudflare 대시보드에서 SSL/TLS **Always Use HTTPS** 켜기.
+6. 서버 `.env`:
 
 ```sh
 OPEN_KIOSK_HOST=127.0.0.1
 OPEN_KIOSK_PUBLIC_HOSTS=kiosk.<도메인>
-OPEN_KIOSK_TRUST_PROXY=1
+OPEN_KIOSK_TRUST_PROXY=cloudflare   # 방문자 주소를 CF-Connecting-IP에서 읽음
 OPEN_KIOSK_SECURE_COOKIES=1
 ```
 
-- Caddy 설정 예시: [`scripts/Caddyfile.example`](../scripts/Caddyfile.example). 음성 업로드 4 MB를 고려해 본문 상한 5 MB.
-- 방화벽: 22(SSH, 키 인증만), 80, 443만 개방. 4188은 외부에 열지 않음.
+7. 휴대폰 LTE로 `https://kiosk.<도메인>/kiosk` 접속 → 마이크 허용 → 음성 주문 1건 성공 확인.
+
+**참고**
+
+- 4188 포트는 외부에 열지 않습니다. 기존 SSH 터널 접속도 그대로 동작합니다(루프백 Host 허용 유지).
+- 다른 서버로 옮길 때 Caddy를 쓰는 구성은 [`scripts/Caddyfile.example`](../scripts/Caddyfile.example)과 `OPEN_KIOSK_TRUST_PROXY=1`을 사용합니다.
 - 도메인: "Open Kiosk"는 가칭이고 상표 확인 전입니다. 1단계에서는 팀이 이미 가진 도메인의 서브도메인이나 중립적인 이름을 쓰고, 정식 이름은 상표 검색 후 결정합니다.
 - 마이크는 HTTPS(보안 컨텍스트)에서만 동작하므로 HTTPS 없이는 키오스크 음성 기능 자체가 불가합니다.
+- 공개 데모 남용이 생기면 Cloudflare의 봇 차단·요청 제한 규칙을 추가로 쓸 수 있습니다.
 
 ## 3. 실제 점주 로그인 (2단계)
 
@@ -96,7 +106,7 @@ OPEN_KIOSK_SECURE_COOKIES=1
 
 - 방문자 IP별 제한이 프록시 뒤에서도 동작 (0단계).
 - 세션별 AI 30회/시간, IP별 80회/시간, 음성 업로드 4 MB, TTS 결과 캐시 (기존).
-- 공개 데모 남용이 관측되면 Cloudflare 프록시와 봇 차단(Turnstile)을 데모 키오스크 시작 버튼에만 적용.
+- 공개 데모 남용이 관측되면 Cloudflare 요청 제한 규칙과 봇 차단(Turnstile)을 데모 키오스크 시작 버튼에만 적용.
 
 ## 6. 백업과 복구
 
@@ -133,8 +143,8 @@ loginctl enable-linger "$USER"   # 로그아웃 후에도 사용자 서비스·�
 
 | 단계 | 내용 | 완료 기준 | 누가 |
 | --- | --- | --- | --- |
-| 0 | 프록시 대응·공개 Host·HSTS·백업 스크립트·Caddy 예시 | 테스트 통과 (72개) | 완료 |
-| 1 | VPS·도메인·Caddy·OpenAI 운영 프로젝트와 하드 한도·백업 타이머와 오프사이트·업타임 감시·모델 교체 | `https://` 주소에서 공개 데모 매장 음성 주문 성공, 첫 복구 훈련 기록 | 서버·도메인·OpenAI 설정은 팀, 모델 교체 코드는 Claude |
+| 0 | 프록시·Cloudflare Tunnel 대응·공개 Host·HSTS·백업 스크립트·설정 예시 | 테스트 통과 (73개) | 완료 |
+| 1 | 서버 사용 허가 확인·도메인·Cloudflare Tunnel·OpenAI 운영 프로젝트와 하드 한도·백업 타이머와 오프사이트·업타임 감시·모델 교체 | `https://` 주소에서 공개 데모 매장 음성 주문 성공, 첫 복구 훈련 기록 | 서버·도메인·OpenAI 설정은 팀, 모델 교체 코드는 Claude |
 | 2 | 점주 계정·체험 매장 전환·기기 등록·매장별 금액 예산·개인정보처리방침 개정 | 등록 기기 외에서는 실매장 AI 거부, 계정 매장 7일 후에도 유지 | Claude (PR 단위) |
 | 3 | 파일럿 매장 1곳 2주 상시 운영 | 영업시간 가동률 99% 이상, 일 AI 비용·주문 완료율·도움 요청 건수 기록 | 팀 + 매장 |
 
@@ -144,3 +154,4 @@ loginctl enable-linger "$USER"   # 로그아웃 후에도 사용자 서비스·�
 
 - OpenAI 지출 한도: https://developers.openai.com/api/docs/guides/spend-limits
 - OpenAI 가격표: https://developers.openai.com/api/docs/pricing
+- Cloudflare가 원 서버로 보내는 헤더(CF-Connecting-IP): https://developers.cloudflare.com/fundamentals/reference/http-request-headers

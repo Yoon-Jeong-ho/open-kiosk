@@ -83,11 +83,13 @@ const publicDir = join(root, 'public');
 // Public deployment: the Host names the HTTPS reverse proxy forwards (comma separated).
 const publicHosts = (env.OPEN_KIOSK_PUBLIC_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
 // Trust X-Forwarded-For only from a reverse proxy on this machine, so per-visitor limits stay per visitor.
-const trustProxy = env.OPEN_KIOSK_TRUST_PROXY === '1';
+// 1 = generic proxy (last X-Forwarded-For hop), cloudflare = Cloudflare Tunnel (CF-Connecting-IP).
+const trustProxy = ['1', 'cloudflare'].includes(env.OPEN_KIOSK_TRUST_PROXY) ? env.OPEN_KIOSK_TRUST_PROXY : '';
 const loopbackPeers = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 function clientIp(req) {
   const peer = req.socket.remoteAddress || '';
   if (!trustProxy || !loopbackPeers.has(peer)) return peer;
+  if (trustProxy === 'cloudflare') return String(req.headers['cf-connecting-ip'] || '').trim() || peer;
   const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
   return forwarded.at(-1) || peer;
 }

@@ -64,3 +64,18 @@ test('backup script writes a checked private snapshot and prunes old ones', asyn
   assert.ok(copy.prepare('SELECT COUNT(*) AS n FROM stores').get().n >= 1);
   copy.close();
 });
+
+test('Cloudflare Tunnel mode limits by CF-Connecting-IP and ignores X-Forwarded-For', async () => {
+  const cfPort = port + 1; const cfDir = await mkdtemp(join(tmpdir(), 'open-kiosk-cf-'));
+  const cf = spawn(process.execPath, ['src/server.mjs'], { env: { ...process.env, PORT: String(cfPort), OPEN_KIOSK_AI_DISABLED: '1', OPEN_KIOSK_HOST: '127.0.0.1', OPEN_KIOSK_DATA_DIR: cfDir, OPEN_KIOSK_PUBLIC_HOSTS: publicHost, OPEN_KIOSK_TRUST_PROXY: 'cloudflare' }, stdio: ['ignore', 'ignore', 'ignore'] });
+  const send = (cfIp, xff) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: cfPort, path: '/api/auth/demo', method: 'POST', headers: { Host: publicHost, 'Content-Type': 'application/json', 'X-Open-Kiosk': '1', Origin: `https://${publicHost}`, 'CF-Connecting-IP': cfIp, 'X-Forwarded-For': xff } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    req.on('error', reject); req.end(JSON.stringify({ preset: 'garden', demo_acknowledged: true }));
+  });
+  try {
+    for (let i = 0; i < 80; i++) { try { await send('192.0.2.200', '192.0.2.200'); break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
+    for (let i = 0; i < 15; i++) assert.equal(await send('192.0.2.10', `10.0.0.${i}`), 201);
+    assert.equal(await send('192.0.2.10', '10.0.0.99'), 429);
+    assert.equal(await send('192.0.2.11', '10.0.0.1'), 201);
+  } finally { const exited = once(cf, 'exit'); cf.kill('SIGTERM'); await exited; await rm(cfDir, { recursive: true, force: true }); }
+});

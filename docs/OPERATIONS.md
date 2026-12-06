@@ -56,4 +56,4 @@ http://localhost:8418 을 엽니다. 별칭·주소·계정·SSH 설정은 각�
 
 현재 기본 구성은 서버 루프백과 SSH 터널을 통한 발표·개발 체험입니다. 외부 웹사이트에 API 키를 전달하지 않습니다. 공개 도메인으로 배포하려면 운영자가 관리하는 HTTPS 리버스 프록시·접근 정책 등을 별도로 구성하고 `OPEN_KIOSK_SECURE_COOKIES=1`을 설정해야 합니다. 일별 요청 제한은 금액 단위의 과금 상한이나 정식 서비스 운영 체계를 대체하지 않습니다.
 
-공개 HTTPS 배포의 단계별 계획·설정값·백업 절차는 [공개 배포 계획](DEPLOYMENT_PLAN.md)을 따릅니다. `OPEN_KIOSK_PUBLIC_HOSTS`에 공개 도메인을, 같은 서버의 리버스 프록시 뒤에서는 `OPEN_KIOSK_TRUST_PROXY=1`을 설정해야 방문자별 요청 제한이 하나로 합쳐지지 않습니다.
+공개 HTTPS 배포의 단계별 계획·설정값·백업 절차는 [공개 배포 계획](DEPLOYMENT_PLAN.md)을 따릅니다. `OPEN_KIOSK_PUBLIC_HOSTS`에 공개 도메인을, Cloudflare Tunnel 뒤에서는 `OPEN_KIOSK_TRUST_PROXY=cloudflare`, 같은 서버의 리버스 프록시 뒤에서는 `1`을 설정해야 방문자별 요청 제한이 하나로 합쳐지지 않습니다.
