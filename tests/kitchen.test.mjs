@@ -99,6 +99,21 @@ test('counter payment, post-payment stores, expiry, cancellation, daily numbers 
     await owner('/api/merchant/settings', 'PATCH', { payment_mode: 'counter' });
   });
 
+  await t.test('served-but-unpaid orders stay on screen however many orders finish after them', async () => {
+    await owner('/api/merchant/settings', 'PATCH', { payment_mode: 'after' });
+    const placed = (await order()).data.order;
+    for (const status of ['preparing', 'ready', 'completed']) assert.equal((await owner('/api/merchant/order', 'PATCH', { id: placed.id, status })).status, 200);
+    const db = new DatabaseSync(join(tempDir, 'open-kiosk.sqlite'));
+    const insert = db.prepare("INSERT INTO orders(id,store_id,number,lines,total,status,kiosk_hash,revision,created,business_day,paid_at,payment_method) VALUES (?,?,?,'[]',1000,'completed',?,1,?,'2000-01-01',?, 'card')");
+    for (let i = 0; i < 35; i++) insert.run(`filler-${i}`, store, i + 1, `filler-${i}`, Date.now() + i, Date.now());
+    const listed = (await dashboard()).orders;
+    assert.ok(listed.some((o) => o.id === placed.id && !o.paid_at));
+    assert.equal(listed.filter((o) => o.id.startsWith('filler-')).length, 30);
+    assert.equal((await pay(placed.id, 'card')).status, 200);
+    db.prepare("DELETE FROM orders WHERE id LIKE 'filler-%'").run(); db.close();
+    await owner('/api/merchant/settings', 'PATCH', { payment_mode: 'counter' });
+  });
+
   await t.test('simultaneous confirmations get distinct consecutive numbers for the day', async () => {
     const carts = await Promise.all(Array.from({ length: 20 }, async () => {
       const customer = client(); const cart = (await add(customer, await bootstrap(customer, store))).data; return { customer, cart };
@@ -106,7 +121,7 @@ test('counter payment, post-payment stores, expiry, cancellation, daily numbers 
     const placed = await Promise.all(carts.map(({ customer, cart }) => customer('/api/kiosk/confirm', 'POST', { revision: cart.revision, confirmed: true, total: cart.total })));
     assert.ok(placed.every((r) => r.status === 201));
     const numbers = (await dashboard()).orders.map((o) => o.number).sort((a, b) => a - b);
-    assert.deepEqual(numbers, Array.from({ length: 24 }, (_, i) => i + 1));
+    assert.deepEqual(numbers, Array.from({ length: 25 }, (_, i) => i + 1));
   });
 
   await t.test('an open kitchen screen hears about new orders immediately', async () => {

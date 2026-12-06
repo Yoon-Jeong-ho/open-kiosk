@@ -296,8 +296,12 @@ function expireUnpaid(storeId) {
 }
 const ORDER_FIELDS = 'id,number,lines,total,status,created,status_at,paid_at,payment_method,payment_ref';
 function kitchenOrders(storeId) {
-  const active = db.prepare(`SELECT ${ORDER_FIELDS} FROM orders WHERE store_id=? AND status IN ('awaiting_payment','received','preparing','ready') ORDER BY created DESC,rowid DESC`).all(storeId);
-  const finished = db.prepare(`SELECT ${ORDER_FIELDS} FROM orders WHERE store_id=? AND status NOT IN ('awaiting_payment','received','preparing','ready') ORDER BY created DESC,rowid DESC LIMIT 30`).all(storeId);
+  // Everything staff can still act on stays listed without a limit: open tickets, served-but-unpaid orders
+  // (post-payment stores) and today's expired orders a late customer may still pay for.
+  const actionable = `(status IN ('awaiting_payment','received','preparing','ready') OR (status='completed' AND paid_at IS NULL) OR (status='expired' AND business_day=?))`;
+  const today = businessDay();
+  const active = db.prepare(`SELECT ${ORDER_FIELDS} FROM orders WHERE store_id=? AND ${actionable} ORDER BY created DESC,rowid DESC`).all(storeId, today);
+  const finished = db.prepare(`SELECT ${ORDER_FIELDS} FROM orders WHERE store_id=? AND NOT ${actionable} ORDER BY created DESC,rowid DESC LIMIT 30`).all(storeId, today);
   return [...active, ...finished].map(parseOrder);
 }
 // Closing reconciliation: what the kiosk took today vs. what staff confirmed as paid at the counter.

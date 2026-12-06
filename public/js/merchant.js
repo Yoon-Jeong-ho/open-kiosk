@@ -139,7 +139,7 @@ export async function dashboard(config, navigate, main) {
   let alive = true; let current; let timer; let cleanupReports;
   const tab = ['orders', 'menu', 'reports', 'subscription', 'settings'].includes(new URLSearchParams(location.search).get('tab')) ? new URLSearchParams(location.search).get('tab') : 'orders';
   const title = { orders: '주문 관리', menu: '메뉴 관리', reports: '판매 리포트', subscription: '구독 관리', settings: '계정·기기' }[tab];
-  const kitchen = { known: null, alerts: createKitchenAlerts(), live: false, lastOk: 0, lastLoad: 0, authLost: false, lastChime: 0, lastAlarm: 0, pending: false, source: null, retry: null, title: document.title };
+  const kitchen = { known: null, alerts: createKitchenAlerts(), live: false, lastOk: 0, lastLoad: 0, authLost: false, lastChime: 0, lastAlarm: 0, source: null, retry: null, title: document.title };
   const orderCard = (o) => {
     const unpaid = !o.paid_at && !['awaiting_payment', 'expired', 'cancelled'].includes(o.status);
     const payment = o.paid_at ? `<small class="payment-note">${icon('check')} ${e(methodNames[o.payment_method] || '결제')} 결제 확인${o.payment_ref ? ` · 승인 ${e(o.payment_ref)}` : ''}</small>` : '';
@@ -152,15 +152,22 @@ export async function dashboard(config, navigate, main) {
       : o.status === 'expired' ? '<p class="order-hint">결제 없이 만료됐어요. 손님이 늦게 오셨다면 지금 결제 확인을 눌러도 주방으로 넘어가요.</p>' : '';
     return `<article class="order-card order-${o.status}${o.status === 'received' ? ' order-alert' : ''}"><div class="order-card-head"><div><span class="order-number">${orderNo(o)}</span><time>${clock(o.created)}</time></div><span>${unpaid ? '<span class="order-status status-unpaid">미결제</span> ' : ''}<span class="order-status status-${o.status}">${statusNames[o.status] || e(o.status)}</span></span></div>${note}<div class="order-lines">${o.lines.map((l) => `<div><span>${e(l.name)} <small>${temp(l.temperature)}${l.addon_names?.length ? ` · ${e(l.addon_names.join(' · '))}` : ''}</small>${l.note ? `<small class="kitchen-note"><strong>조리 요청</strong> ${e(l.note)}</small>` : ''}</span><b>${e(quantityText(l.quantity, l))}</b></div>`).join('')}</div><div class="order-card-bottom"><strong>${won(o.total)}원 ${payment || `<small>${o.status === 'cancelled' ? '취소 금액' : '결제할 금액'}</small>`}</strong><div class="order-actions">${actions}</div></div></article>`;
   };
-  const renderOrders = (data, force = false) => {
-    if (!force && ($('#order-list')?.contains(document.activeElement) || $('#help-list')?.contains(document.activeElement))) { kitchen.pending = true; return; }
-    kitchen.pending = false;
+  // Redraws keep keyboard focus on the same control (same order or help request and action) instead of pausing updates.
+  const focusKey = () => {
+    const el = document.activeElement?.closest?.('[data-order],[data-pay],[data-cancel],[data-help]');
+    if (!el || !($('#order-list')?.contains(el) || $('#help-list')?.contains(el))) return null;
+    const attr = ['data-order', 'data-pay', 'data-cancel', 'data-help'].find((a) => el.hasAttribute(a));
+    return `[${attr}="${CSS.escape(el.getAttribute(attr))}"]`;
+  };
+  const renderOrders = (data) => {
+    const focused = focusKey();
     const orders = data.orders; const s = data.settlement;
     const cooking = orders.filter((o) => ['received', 'preparing', 'ready'].includes(o.status)).length;
     const waiting = orders.filter((o) => o.status === 'awaiting_payment').length;
     $('#dashboard-stats').innerHTML = `<article><span>주방에서 처리할 주문</span><strong>${cooking}<small>건</small></strong><p>카운터 결제 대기 ${waiting}건</p></article><article><span>오늘 키오스크 주문</span><strong>${won(s.ordered_total)}<small>원 · ${s.ordered}건</small></strong><p>영업일 ${e(s.business_day)} · 취소 ${s.cancelled}건 제외</p></article><article class="${s.unpaid ? 'stat-warning' : ''}"><span>결제 확인 합계 (POS 매출과 대조)</span><strong>${won(s.paid_total)}<small>원 · ${s.paid}건</small></strong><p>미결제 ${s.unpaid}건 ${won(s.unpaid_total)}원${s.expired ? ` · 만료 ${s.expired}건` : ''}</p></article>`;
     $('#help-list').innerHTML = data.help.length ? `<div class="help-banner">${icon('bell')}<div><b>도움 요청 ${data.help.length}건</b><span>키오스크에서 도움이 필요하다고 알려왔어요.</span></div>${data.help.map((h) => `<button class="btn btn-outline btn-sm" data-help="${e(h.id)}">도움 요청 확인</button>`).join('')}</div>` : '';
     $('#order-list').innerHTML = orders.length ? orders.map(orderCard).join('') : `<div class="empty-state">${icon('bag')}<h3>첫 주문을 기다리고 있어요.</h3><p>‘내 매장 키오스크’를 열어 주문해 보세요.<br>확정한 주문이 여기에 나타납니다.</p><a class="btn btn-dark" href="${e(data.kiosk_path)}" target="_blank" rel="noopener">내 매장 키오스크 ${icon('diagonal')}</a></div>`;
+    if (focused) (document.querySelector(focused) || $('#order-list'))?.focus?.();
   };
   const showConnection = () => {
     const status = $('#connection-status'); if (!status) return;
@@ -181,13 +188,12 @@ export async function dashboard(config, navigate, main) {
     else if (fresh.counter.length) { kitchen.alerts.signal('counter'); toast(`카운터 결제 대기 ${fresh.counter.map(orderNo).join(', ')}`); }
     else if (waiting.length && Date.now() - kitchen.lastChime > REPEAT_EVERY) { kitchen.lastChime = Date.now(); kitchen.alerts.signal('kitchen'); }
   };
-  // force: the staff member just acted, so redraw even if focus is inside the list.
-  const load = async (force = false) => {
+  const load = async () => {
     kitchen.lastLoad = Date.now();
     try {
       const data = await api('/api/merchant/dashboard'); if (!alive) return;
       current = data; kitchen.lastOk = Date.now(); kitchen.authLost = false; kitchen.failing = false;
-      if (tab === 'orders') { renderOrders(data, force); announce(data.orders); }
+      if (tab === 'orders') { renderOrders(data); announce(data.orders); }
     } catch (err) {
       if (err.status === 401) kitchen.authLost = true; else kitchen.failing = true;
       throw err;
@@ -214,7 +220,7 @@ export async function dashboard(config, navigate, main) {
     main.innerHTML = `<div class="dashboard-layout"><aside class="dashboard-sidebar">${logo(true)}<div class="workspace-label">${data.account ? 'MY STORE' : 'MY DEMO WORKSPACE'}</div><div class="workspace-store">${icon('store')}<div><b>${e(data.store.name)}</b><small>${data.account ? '매장 계정' : '가상 매장 · 체험 계정'}</small></div></div><nav aria-label="운영 화면 메뉴">${[['orders', 'grid', '주문 관리'], ['menu', 'coffee', '메뉴 관리'], ['reports', 'grid', '판매 리포트'], ['subscription', 'card', '구독 관리'], ['settings', 'settings', data.account ? '계정·기기' : '체험 설정']].map(([t, i, label]) => `<a class="${tab === t ? 'active' : ''}" href="/dashboard?tab=${t}" ${tab === t ? 'aria-current="page"' : ''}>${icon(i)}${label}</a>`).join('')}</nav><div class="sidebar-bottom"><a href="/">${icon('arrow')} 서비스 사이트</a><button id="logout-btn">${icon('logout')} ${data.account ? '로그아웃' : '체험 로그아웃'}</button><p>실제 매장과 연결되지 않은<br>프로젝트 운영 데모입니다.</p></div></aside><div class="dashboard-main"><header class="dashboard-topbar"><span>${icon('store')} ${e(data.store.name)}</span><span class="demo-tag">${data.account ? 'PILOT STORE' : 'DEMO WORKSPACE'}</span></header><section class="dashboard-content"><div class="dashboard-heading"><div><div class="eyebrow">YOUR STORE, AT A GLANCE</div><h1>${title}</h1><p>${tab === 'orders' ? '내 매장의 주문과 도움 요청을 확인해요.' : tab === 'menu' ? '가격, 판매 상태, 추천 우선 메뉴를 설정해요.' : tab === 'reports' ? '체험 주문과 추천 결과를 확인하고 다음 판매 계획을 세워요.' : tab === 'subscription' ? '가상 구독 상태를 확인하고 요금제를 체험해요.' : (data.account ? '매장 계정과 키오스크 기기, AI 사용량을 관리해요.' : '이 브라우저에 연결된 가상 매장을 관리해요.')}</p></div><a class="btn btn-dark" href="${e(data.kiosk_path)}" target="_blank" rel="noopener">내 매장 키오스크 ${icon('diagonal')}</a></div><div id="dashboard-body"></div></section></div></div>`;
     $('#logout-btn').onclick = async () => { await api('/api/auth/logout', { method: 'POST', body: {} }); navigate('/'); };
     if (tab === 'orders') {
-      $('#dashboard-body').innerHTML = `<div class="kitchen-bar"><span id="connection-status" class="connection-status" role="status" aria-live="polite">연결 확인 중</span><button id="alerts-btn" class="btn btn-outline btn-sm" aria-pressed="false">${icon('bell')} 주방 알림 켜기</button></div><p class="kitchen-hint muted small" id="alerts-hint">주방·카운터 화면이라면 ‘주방 알림 켜기’를 눌러 새 주문 소리와 화면 꺼짐 방지를 켜 주세요.</p><div id="connection-alert" aria-live="assertive"></div><div class="dashboard-stats" id="dashboard-stats"></div><div id="help-list"></div><div class="orders-heading"><h2>진행 중인 주문 · 최근 주문</h2><div><button id="refresh-orders" class="icon-btn" aria-label="주문 새로고침">${icon('refresh')}</button></div></div><div id="order-list" class="order-grid"></div>`;
+      $('#dashboard-body').innerHTML = `<div class="kitchen-bar"><span id="connection-status" class="connection-status" role="status" aria-live="polite">연결 확인 중</span><button id="alerts-btn" class="btn btn-outline btn-sm" aria-pressed="false">${icon('bell')} 주방 알림 켜기</button></div><p class="kitchen-hint muted small" id="alerts-hint">주방·카운터 화면이라면 ‘주방 알림 켜기’를 눌러 새 주문 소리와 화면 꺼짐 방지를 켜 주세요.</p><div id="connection-alert" aria-live="assertive"></div><div class="dashboard-stats" id="dashboard-stats"></div><div id="help-list"></div><div class="orders-heading"><h2>진행 중인 주문 · 최근 주문</h2><div><button id="refresh-orders" class="icon-btn" aria-label="주문 새로고침">${icon('refresh')}</button></div></div><div id="order-list" class="order-grid" tabindex="-1"></div>`;
       kitchen.lastOk = Date.now(); kitchen.lastLoad = Date.now();
       renderOrders(data); announce(data.orders); showConnection(); connect();
       $('#alerts-btn').onclick = async (event) => {
@@ -225,14 +231,13 @@ export async function dashboard(config, navigate, main) {
         $('#alerts-hint').hidden = true;
         toast(result.wakeLock ? '새 주문 소리와 화면 꺼짐 방지를 켰어요.' : '새 주문 소리를 켰어요. 이 기기는 화면 꺼짐 방지를 지원하지 않으니 화면 자동 잠금을 꺼 주세요.');
       };
-      $('#dashboard-body').addEventListener('focusout', () => setTimeout(() => { if (alive && kitchen.pending && current) renderOrders(current); }, 0));
-      $('#refresh-orders').onclick = () => load(true).then(() => toast('주문 내역을 새로 불러왔어요.')).catch((err) => toast(err.message));
+      $('#refresh-orders').onclick = () => load().then(() => toast('주문 내역을 새로 불러왔어요.')).catch((err) => toast(err.message));
       const findOrder = (id) => current.orders.find((o) => o.id === id);
       const payDialog = (order) => {
         const d = dialog(`<div class="modal-heading"><h2>${orderNo(order)} 결제 확인</h2><p>기존 카드단말기·POS에서 <b>${won(order.total)}원</b>을 결제한 뒤 확인해 주세요. 카드번호는 입력하지 않아요.</p></div><form id="pay-form" class="pay-form"><fieldset><legend>결제 수단</legend>${Object.entries({ card: '카드', cash: '현금', easy: '간편결제' }).map(([id, label], i) => `<label class="check-field"><input type="radio" name="method" value="${id}" ${i ? '' : 'checked'}><span>${label}</span></label>`).join('')}</fieldset><label class="field"><span>POS 승인번호 뒤 4자리 (선택, 마감 대조용)</span><input name="ref" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off"></label><p class="form-error" role="alert" id="pay-error"></p><button class="btn btn-dark full-width" type="submit">${['awaiting_payment', 'expired'].includes(order.status) ? '결제 확인하고 주방으로 보내기' : '결제 확인'}</button></form>`);
         $('#pay-form', d).onsubmit = async (event) => {
           event.preventDefault(); const values = new FormData(event.currentTarget); const button = $('button[type=submit]', d); button.disabled = true;
-          try { await api('/api/merchant/order/payment', { method: 'POST', body: { id: order.id, method: values.get('method'), ref: values.get('ref') || undefined } }); d.close(); toast(`${orderNo(order)} 결제를 확인했어요.`); await load(true); }
+          try { await api('/api/merchant/order/payment', { method: 'POST', body: { id: order.id, method: values.get('method'), ref: values.get('ref') || undefined } }); d.close(); toast(`${orderNo(order)} 결제를 확인했어요.`); await load(); }
           catch (err) { $('#pay-error', d).textContent = err.message; button.disabled = false; }
         };
       };
@@ -240,7 +245,7 @@ export async function dashboard(config, navigate, main) {
         const d = dialog(`<div class="modal-heading"><h2>${orderNo(order)} 주문을 취소할까요?</h2><p>${order.paid_at ? '이미 결제된 주문이에요. 취소 후 POS에서 환불해 주세요.' : '결제 전이라 환불할 금액은 없어요.'}</p></div><button class="btn btn-dark full-width" id="cancel-order">주문 취소</button><p class="form-error" role="alert" id="cancel-error"></p>`);
         $('#cancel-order', d).onclick = async (event) => {
           event.currentTarget.disabled = true;
-          try { await api('/api/merchant/order/cancel', { method: 'POST', body: { id: order.id } }); d.close(); toast(`${orderNo(order)} 주문을 취소했어요.`); await load(true); }
+          try { await api('/api/merchant/order/cancel', { method: 'POST', body: { id: order.id } }); d.close(); toast(`${orderNo(order)} 주문을 취소했어요.`); await load(); }
           catch (err) { $('#cancel-error', d).textContent = err.message; $('#cancel-order', d).disabled = false; }
         };
       };
@@ -252,7 +257,7 @@ export async function dashboard(config, navigate, main) {
         button.disabled = true;
         try {
           await api(button.dataset.order ? '/api/merchant/order' : '/api/merchant/help', { method: 'PATCH', body: button.dataset.order ? { id: button.dataset.order, status: button.dataset.next } : { id: button.dataset.help } });
-          await load(true); toast('상태를 변경했어요.');
+          await load(); toast('상태를 변경했어요.');
         } catch (err) { toast(err.message); if (alive && button.isConnected) button.disabled = false; }
       };
       // Keeps running while the tab is hidden: live updates come over the stream, polling is the fallback and the safety net.
