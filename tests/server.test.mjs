@@ -14,12 +14,13 @@ import { buildMonthlyReport } from '../src/monthly-report.mjs';
 let child; let tempDir; const port = 24000 + Math.floor(Math.random() * 12000); const base = `http://127.0.0.1:${port}`;
 function client() {
   const cookies = new Map();
-  return async (path, method = 'GET', body, moreHeaders = {}) => {
+  const call = async (path, method = 'GET', body, moreHeaders = {}) => {
     const response = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', 'X-Open-Kiosk': '1', Origin: base, Cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join('; '), ...moreHeaders }, body: body === undefined ? undefined : JSON.stringify(body) });
     for (const cookie of response.headers.getSetCookie()) { const pair = cookie.split(';')[0]; const i = pair.indexOf('='); cookies.set(pair.slice(0, i), pair.slice(i + 1)); }
     const data = response.headers.get('content-type')?.includes('json') ? await response.json() : await response.text();
     return { status: response.status, data, headers: response.headers };
   };
+  return call;
 }
 const signup = async (call, preset = 'garden') => (await call('/api/auth/demo', 'POST', { preset, demo_acknowledged: true })).data;
 const bootstrap = async (call, store = 'demo') => (await call('/api/kiosk/bootstrap', 'POST', { store })).data;
@@ -208,6 +209,9 @@ test('final confirmation rejects altered totals, prevents duplicates, and isolat
   assert.equal((await owner('/api/merchant/dashboard')).data.orders.length, 1);
   assert.equal((await other('/api/merchant/dashboard')).data.orders.length, 0);
   assert.equal((await other('/api/merchant/order', 'PATCH', { id: first.data.order.id, status: 'preparing' })).status, 404);
+  assert.equal(first.data.order.status, 'awaiting_payment'); assert.equal(first.data.order.payment, 'counter'); assert.equal(duplicate.data.order.payment, 'counter');
+  assert.equal((await other('/api/merchant/order/payment', 'POST', { id: first.data.order.id, method: 'card' })).status, 404);
+  assert.equal((await owner('/api/merchant/order/payment', 'POST', { id: first.data.order.id, method: 'card' })).status, 200);
   assert.equal((await owner('/api/merchant/order', 'PATCH', { id: first.data.order.id, status: 'completed' })).status, 400);
   assert.equal((await owner('/api/merchant/order', 'PATCH', { id: first.data.order.id, status: 'preparing' })).status, 200);
 });

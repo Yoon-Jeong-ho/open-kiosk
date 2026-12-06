@@ -89,6 +89,22 @@ if (!db.prepare('PRAGMA table_info(kiosks)').all().some(({ name }) => name === '
 if (!db.prepare('PRAGMA table_info(menu_overrides)').all().some(({ name }) => name === 'recommended')) {
   db.exec('ALTER TABLE menu_overrides ADD COLUMN recommended INTEGER NOT NULL DEFAULT 0 CHECK(recommended IN (0,1))');
 }
+if (!db.prepare('PRAGMA table_info(stores)').all().some(({ name }) => name === 'payment_mode')) {
+  // counter = 카운터 선결제 후 주방 전달(기본), after = 주방에 바로 전달하고 나중에 결제
+  db.exec("ALTER TABLE stores ADD COLUMN payment_mode TEXT NOT NULL DEFAULT 'counter'");
+}
+if (!db.prepare('PRAGMA table_info(orders)').all().some(({ name }) => name === 'business_day')) {
+  db.exec(`ALTER TABLE orders ADD COLUMN business_day TEXT; ALTER TABLE orders ADD COLUMN status_at INTEGER;
+    ALTER TABLE orders ADD COLUMN paid_at INTEGER; ALTER TABLE orders ADD COLUMN payment_method TEXT; ALTER TABLE orders ADD COLUMN payment_ref TEXT;`);
+  // Orders taken before payment tracking existed: keep their numbers, mark them as settled without a recorded method.
+  // Numbers came from COUNT+1, so a rare race could have produced a duplicate; only the first keeps its business day.
+  const kst = "date(created/1000,'unixepoch','+9 hours')";
+  db.exec(`UPDATE orders SET business_day=${kst}, paid_at=created, payment_method='unrecorded', status_at=created
+    WHERE rowid IN (SELECT MIN(rowid) FROM orders GROUP BY store_id, ${kst}, number)`);
+  db.exec("UPDATE orders SET business_day='legacy-'||id, paid_at=created, payment_method='unrecorded', status_at=created WHERE business_day IS NULL");
+}
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS orders_daily_number ON orders(store_id,business_day,number)');
+db.exec("CREATE INDEX IF NOT EXISTS orders_store_status ON orders(store_id,status)");
 db.prepare("INSERT OR IGNORE INTO stores(id,name,plan,created) VALUES ('demo','OPEN GARDEN','demo',?)").run(Date.now());
 db.exec('COMMIT');
 
@@ -101,6 +117,13 @@ const aiModel = env.OPENAI_MODEL || 'gpt-5-mini';
 const budgets = budgetConfig(env);
 configureAI({ effort: env.OPENAI_REASONING_EFFORT });
 const DAY = 86400000;
+const PAYMENT_WINDOW = 15 * 60000;      // an order left unpaid at the counter expires after 15 minutes
+const PAYMENT_METHODS = { card: '카드', cash: '현금', easy: '간편결제' };
+let dayFormat;
+try { dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: env.OPEN_KIOSK_TIMEZONE || 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }); }
+catch { dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }); }
+// Order numbers restart every business day in the store's time zone.
+const businessDay = (t = Date.now()) => dayFormat.format(t);
 const ACCOUNT_IDLE = 30 * DAY;          // owner sessions slide: 30 days after last use
 const DEVICE_COOKIE_AGE = 400 * 86400;  // browsers cap cookie lifetime at 400 days
 const DEVICE_SESSION = 7 * DAY;         // a paired tablet's order session survives a closed weekend
@@ -258,11 +281,42 @@ function reserveAI(req, row, kind) {
 }
 function parseOrder(o) { return { ...o, lines: JSON.parse(o.lines) }; }
 
+// Live kitchen updates: one Server-Sent Events stream per open dashboard, keyed by store.
+const streams = new Map();
+function notify(storeId) {
+  const open = streams.get(storeId); if (!open) return;
+  const message = `event: change\ndata: ${now()}\n\n`;
+  for (const res of open) res.write(message);
+}
+function expireUnpaid(storeId) {
+  const result = storeId
+    ? db.prepare("UPDATE orders SET status='expired', status_at=? WHERE store_id=? AND status='awaiting_payment' AND created<?").run(now(), storeId, now() - PAYMENT_WINDOW)
+    : db.prepare("UPDATE orders SET status='expired', status_at=? WHERE status='awaiting_payment' AND created<? RETURNING store_id").all(now(), now() - PAYMENT_WINDOW);
+  if (storeId) { if (result.changes) notify(storeId); } else for (const id of new Set(result.map((r) => r.store_id))) notify(id);
+}
+const ORDER_FIELDS = 'id,number,lines,total,status,created,status_at,paid_at,payment_method,payment_ref';
+function kitchenOrders(storeId) {
+  const active = db.prepare(`SELECT ${ORDER_FIELDS} FROM orders WHERE store_id=? AND status IN ('awaiting_payment','received','preparing','ready') ORDER BY created DESC,rowid DESC`).all(storeId);
+  const finished = db.prepare(`SELECT ${ORDER_FIELDS} FROM orders WHERE store_id=? AND status NOT IN ('awaiting_payment','received','preparing','ready') ORDER BY created DESC,rowid DESC LIMIT 30`).all(storeId);
+  return [...active, ...finished].map(parseOrder);
+}
+// Closing reconciliation: what the kiosk took today vs. what staff confirmed as paid at the counter.
+function dailySettlement(storeId) {
+  const today = businessDay();
+  const row = db.prepare(`SELECT
+      COALESCE(SUM(status!='cancelled'),0) AS ordered, COALESCE(SUM(CASE WHEN status!='cancelled' THEN total END),0) AS ordered_total,
+      COALESCE(SUM(paid_at IS NOT NULL AND status!='cancelled'),0) AS paid, COALESCE(SUM(CASE WHEN paid_at IS NOT NULL AND status!='cancelled' THEN total END),0) AS paid_total,
+      COALESCE(SUM(paid_at IS NULL AND status!='cancelled'),0) AS unpaid, COALESCE(SUM(CASE WHEN paid_at IS NULL AND status!='cancelled' THEN total END),0) AS unpaid_total,
+      COALESCE(SUM(status='expired'),0) AS expired, COALESCE(SUM(status='cancelled'),0) AS cancelled
+    FROM orders WHERE store_id=? AND business_day=?`).get(storeId, today);
+  return { business_day: today, ...row };
+}
+
 function storeAnalytics(store, period) {
   const at = now();
   const { previousStart, end } = analyticsRange(period, at);
   const orders = db.prepare(`
-    SELECT id,lines,total,created FROM orders WHERE store_id=? AND created>=? AND created<? ORDER BY created,id
+    SELECT id,lines,total,created FROM orders WHERE store_id=? AND created>=? AND created<? AND status NOT IN ('cancelled','expired') ORDER BY created,id
   `).all(store.id, previousStart, end).map(parseOrder);
   const recommendations = db.prepare(`
     SELECT products,store_pick,budget,shown_at,added_at,order_id FROM recommendation_events
@@ -456,10 +510,11 @@ async function handle(req, res) {
       }
       if (method === 'GET' && path === '/api/merchant/dashboard') {
         const store = merchant(req);
-        const orders = db.prepare('SELECT id,number,lines,total,status,created FROM orders WHERE store_id=? ORDER BY created DESC LIMIT 30').all(store.id).map(parseOrder);
+        expireUnpaid(store.id);
+        const orders = kitchenOrders(store.id);
         const help = db.prepare("SELECT id,status,created FROM help_requests WHERE store_id=? AND status='waiting' ORDER BY created DESC LIMIT 20").all(store.id);
         const latestQuote = db.prepare('SELECT plan,amount,equipment,equipment_amount,first_month_discount,created FROM receipts WHERE store_id=? ORDER BY created DESC,rowid DESC LIMIT 1').get(store.id);
-        return json(res, 200, { store, orders, help, latestQuote, products: productsFor(store.id), kiosk_path: `/kiosk?store=${store.id}`, account: db.prepare('SELECT email FROM accounts WHERE store_id=?').get(store.id) || null, ai_budget: aiBudgetStatus(store.id), demo: !hasAccount(store.id) });
+        return json(res, 200, { store, orders, help, settlement: dailySettlement(store.id), payment_window_minutes: PAYMENT_WINDOW / 60000, server_time: now(), latestQuote, products: productsFor(store.id), kiosk_path: `/kiosk?store=${store.id}`, account: db.prepare('SELECT email FROM accounts WHERE store_id=?').get(store.id) || null, ai_budget: aiBudgetStatus(store.id), demo: !hasAccount(store.id) });
       }
       if (method === 'GET' && path === '/api/merchant/analytics') {
         const store = merchant(req);
@@ -535,13 +590,66 @@ async function handle(req, res) {
         const stages = ['received', 'preparing', 'ready', 'completed'];
         const order = db.prepare('SELECT * FROM orders WHERE id=? AND store_id=?').get(body.id || '', store.id);
         if (!order) throw new AppError(404, '주문을 찾지 못했어요.');
-        if (stages.indexOf(body.status) !== stages.indexOf(order.status) + 1) throw new AppError(400, '다음 주문 단계로만 변경할 수 있어요.');
-        db.prepare('UPDATE orders SET status=? WHERE id=? AND store_id=?').run(body.status, order.id, store.id);
+        if (order.status === 'awaiting_payment' || order.status === 'expired') throw new AppError(409, '카운터 결제를 확인한 뒤 주방으로 넘길 수 있어요.', 'payment_required');
+        if (!stages.includes(order.status) || stages.indexOf(body.status) !== stages.indexOf(order.status) + 1) throw new AppError(400, '다음 주문 단계로만 변경할 수 있어요.');
+        db.prepare('UPDATE orders SET status=?, status_at=? WHERE id=? AND store_id=?').run(body.status, now(), order.id, store.id);
+        notify(store.id);
         return json(res, 200, { ok: true });
+      }
+      if (method === 'POST' && path === '/api/merchant/order/payment') {
+        const store = merchant(req); const body = await readBody(req);
+        if (!PAYMENT_METHODS[body.method]) throw new AppError(400, '결제 수단을 골라 주세요.');
+        const ref = body.ref === undefined || body.ref === null ? '' : String(body.ref).trim();
+        if (ref && !/^\d{4}$/.test(ref)) throw new AppError(400, '승인번호는 뒤 4자리 숫자만 입력해 주세요.');
+        const order = db.prepare('SELECT * FROM orders WHERE id=? AND store_id=?').get(body.id || '', store.id);
+        if (!order) throw new AppError(404, '주문을 찾지 못했어요.');
+        if (order.status === 'cancelled') throw new AppError(409, '취소된 주문이에요.', 'order_cancelled');
+        if (order.paid_at) throw new AppError(409, '이미 결제를 확인한 주문이에요.', 'already_paid');
+        // Paying an expired order is allowed: the customer reached the counter late, the kitchen still needs the ticket.
+        const status = ['awaiting_payment', 'expired'].includes(order.status) ? 'received' : order.status;
+        db.prepare('UPDATE orders SET status=?, status_at=?, paid_at=?, payment_method=?, payment_ref=? WHERE id=? AND store_id=?')
+          .run(status, status === order.status ? order.status_at : now(), now(), body.method, ref || null, order.id, store.id);
+        notify(store.id);
+        return json(res, 200, { ok: true, status });
+      }
+      if (method === 'POST' && path === '/api/merchant/order/cancel') {
+        const store = merchant(req); const body = await readBody(req);
+        const order = db.prepare('SELECT * FROM orders WHERE id=? AND store_id=?').get(body.id || '', store.id);
+        if (!order) throw new AppError(404, '주문을 찾지 못했어요.');
+        if (!['awaiting_payment', 'expired', 'received'].includes(order.status)) throw new AppError(409, '조리를 시작한 주문은 취소할 수 없어요.', 'order_in_progress');
+        db.prepare("UPDATE orders SET status='cancelled', status_at=? WHERE id=? AND store_id=?").run(now(), order.id, store.id);
+        notify(store.id);
+        return json(res, 200, { ok: true, refund_needed: !!order.paid_at });
+      }
+      if (method === 'PATCH' && path === '/api/merchant/settings') {
+        const store = merchant(req); const body = await readBody(req);
+        if (!['counter', 'after'].includes(body.payment_mode)) throw new AppError(400, '결제 방식을 확인해 주세요.');
+        db.prepare('UPDATE stores SET payment_mode=? WHERE id=?').run(body.payment_mode, store.id);
+        return json(res, 200, { payment_mode: body.payment_mode });
+      }
+      if (method === 'GET' && path === '/api/merchant/stream') {
+        const store = merchant(req); const tokenHash = hash(cookieValue(req, 'ok_merchant'));
+        const open = streams.get(store.id) || new Set();
+        if (open.size >= 8) throw new AppError(429, '이 매장에 열린 주문 화면이 너무 많아요.', 'too_many_streams');
+        streams.set(store.id, open); open.add(res);
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+        res.write(`retry: 3000\nevent: ready\ndata: ${now()}\n\n`);
+        // Heartbeat lets the screen tell "no new orders" apart from "connection lost", and ends the stream when the session does.
+        const beat = setInterval(() => {
+          if (!db.prepare('SELECT 1 FROM operators WHERE token_hash=? AND store_id=? AND expires>?').get(tokenHash, store.id, now())) {
+            res.write('event: auth\ndata: expired\n\n'); return res.end();
+          }
+          expireUnpaid(store.id);
+          res.write(`event: ping\ndata: ${now()}\n\n`);
+        }, 15000);
+        const close = () => { clearInterval(beat); open.delete(res); if (!open.size) streams.delete(store.id); };
+        res.on('close', close);
+        return;
       }
       if (method === 'PATCH' && path === '/api/merchant/help') {
         const store = merchant(req); const body = await readBody(req);
         db.prepare("UPDATE help_requests SET status='resolved' WHERE id=? AND store_id=?").run(body.id || '', store.id);
+        notify(store.id);
         return json(res, 200, { ok: true });
       }
       if (method === 'POST' && path === '/api/account/delete') {
@@ -645,26 +753,35 @@ async function handle(req, res) {
       if (method === 'POST' && path === '/api/kiosk/confirm') {
         const row = kiosk(req); const body = await readBody(req);
         if (!Number.isInteger(body.revision)) throw new AppError(400, '주문 내용을 다시 확인해 주세요.');
-        const previous = db.prepare('SELECT id,number,total,status FROM orders WHERE kiosk_hash=? AND revision=?').get(row.token_hash, body.revision);
-        if (previous) return json(res, 200, { order: previous, duplicate: true });
+        const previous = db.prepare('SELECT id,number,total,status,paid_at FROM orders WHERE kiosk_hash=? AND revision=?').get(row.token_hash, body.revision);
+        if (previous) {
+          const { paid_at, ...order } = previous;
+          return json(res, 200, { order: { ...order, payment: previous.status === 'awaiting_payment' || (previous.status === 'expired' && !paid_at) ? 'counter' : 'after' }, duplicate: true });
+        }
         checkRevision(row, body.revision);
         const s = state(row);
         if (!s.cart.length) throw new AppError(400, '먼저 메뉴를 골라 주세요.');
         if (s.cart.some((l) => !l.available)) throw new AppError(409, '품절된 메뉴가 있어요. 해당 메뉴를 빼고 다시 확인해 주세요.');
         if (body.confirmed !== true || body.total !== s.total) throw new AppError(409, '금액 또는 메뉴가 바뀌었어요. 최신 내용을 확인해 주세요.', 'review_required');
-        const order = { id: uid(), number: 1 + db.prepare('SELECT COUNT(*) AS n FROM orders WHERE store_id=?').get(row.store_id).n, total: s.total, status: 'received' };
+        const payment = db.prepare('SELECT payment_mode FROM stores WHERE id=?').get(row.store_id)?.payment_mode === 'after' ? 'after' : 'counter';
+        const order = { id: uid(), number: 0, total: s.total, status: payment === 'counter' ? 'awaiting_payment' : 'received', payment };
         db.exec('BEGIN IMMEDIATE');
         try {
-          db.prepare('INSERT INTO orders(id,store_id,number,lines,total,kiosk_hash,revision,created) VALUES (?,?,?,?,?,?,?,?)').run(order.id, row.store_id, order.number, JSON.stringify(s.cart), s.total, row.token_hash, row.revision, now());
+          // The number is taken inside the write transaction; UNIQUE(store_id,business_day,number) backs it up.
+          const today = businessDay(); const created = now();
+          order.number = db.prepare('SELECT COALESCE(MAX(number),0)+1 AS n FROM orders WHERE store_id=? AND business_day=?').get(row.store_id, today).n;
+          db.prepare('INSERT INTO orders(id,store_id,number,lines,total,status,kiosk_hash,revision,created,business_day,status_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+            .run(order.id, row.store_id, order.number, JSON.stringify(s.cart), s.total, order.status, row.token_hash, row.revision, created, today, created);
           closeRecommendations(db, row, JSON.parse(row.cart), order.id);
           updateCart(row, [], body.revision); db.exec('COMMIT');
         } catch (e) { db.exec('ROLLBACK'); throw e; }
-        return json(res, 201, { order, demo: true, charged: false });
+        notify(row.store_id);
+        return json(res, 201, { order, payment_window_minutes: PAYMENT_WINDOW / 60000, demo: true, charged: false });
       }
       if (method === 'POST' && path === '/api/kiosk/help') {
         const row = kiosk(req); await readBody(req); limit(`help:${row.token_hash}`, 3, 60000);
         const existing = db.prepare("SELECT id FROM help_requests WHERE kiosk_hash=? AND status='waiting'").get(row.token_hash);
-        if (!existing) db.prepare('INSERT INTO help_requests(id,store_id,kiosk_hash,created) VALUES (?,?,?,?)').run(uid(), row.store_id, row.token_hash, now());
+        if (!existing) { db.prepare('INSERT INTO help_requests(id,store_id,kiosk_hash,created) VALUES (?,?,?,?)').run(uid(), row.store_id, row.token_hash, now()); notify(row.store_id); }
         return json(res, 201, { ok: true, demo: true, message: row.store_id === 'demo' ? '도움 요청을 기록했어요. 공개 데모에는 실제 매장 직원이 연결되어 있지 않아요.' : '운영 화면으로 도움 요청을 보냈어요. 체험 매장이므로 실제 직원 방문은 보장되지 않아요.' });
       }
       throw new AppError(404, '요청한 기능을 찾지 못했어요.');
@@ -717,7 +834,13 @@ const cleanup = setInterval(() => {
   db.prepare("DELETE FROM help_requests WHERE store_id='demo' AND created<?").run(now() - 86400000);
 }, 3600000);
 cleanup.unref();
+// Unpaid counter orders expire within a minute of their window even when no dashboard is open.
+const expiry = setInterval(() => expireUnpaid(), 60000);
+expiry.unref();
 const server = http.createServer(handle);
 server.requestTimeout = 45000; server.headersTimeout = 10000; server.keepAliveTimeout = 5000;
 server.listen(port, host, () => console.log(`Open Kiosk running at http://${host}:${port}`));
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { clearInterval(cleanup); server.close(() => { db.close(); process.exit(0); }); });
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {
+  clearInterval(cleanup); clearInterval(expiry);
+  for (const open of streams.values()) for (const res of open) res.end();
+  server.close(() => { db.close(); process.exit(0); }); });

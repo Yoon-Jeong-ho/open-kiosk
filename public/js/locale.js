@@ -130,6 +130,10 @@ const messages = {
   helpDemo: ['도움 요청을 보냈어요. 체험 매장에는 실제 직원이 연결되지 않아요.', 'Help requested. No real staff are connected to this demo.', 'サポートを依頼しました。体験版に実際のスタッフは接続していません。', '已发送求助请求，演示版未连接真实店员。'],
   orderReceived: ['{number}번으로 접수됐어요.', 'Order {number} received.', '注文番号{number}で受け付けました。', '已接收订单{number}。'],
   unavailable: ['품절', 'Unavailable', '売り切れ', '售罄'],
+  payTitle: ['카운터에서 결제해 주세요', 'Please pay at the counter', 'カウンターでお支払いください', '请到柜台付款'],
+  payAtCounter: ['카운터에서 주문번호 {number}번, {total}을 결제해 주세요. 결제가 확인되면 바로 만들어 드려요.', 'Please pay {total} at the counter for order {number}. We start making it as soon as payment is confirmed.', 'カウンターで注文番号{number}、{total}をお支払いください。お支払い確認後すぐにお作りします。', '请到柜台为订单{number}支付{total}。确认付款后立即为您制作。'],
+  payWindow: ['{minutes}분 안에 결제하지 않으면 주문이 취소될 수 있어요.', 'Unpaid orders may be cancelled after {minutes} minutes.', '{minutes}分以内にお支払いがない場合、注文が取り消されることがあります。', '{minutes}分钟内未付款，订单可能会被取消。'],
+  payLater: ['{number}번으로 주방에 전달했어요. 결제는 나중에 카운터에서 해 주세요.', 'Order {number} has gone to the kitchen. Please pay at the counter later.', '注文番号{number}を厨房に送りました。お支払いは後ほどカウンターでお願いします。', '订单{number}已送往厨房，请稍后到柜台付款。'],
 };
 const labels = {
   americano: ['아메리카노', 'Americano', 'アメリカーノ', '美式咖啡'],
