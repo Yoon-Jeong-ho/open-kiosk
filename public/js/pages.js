@@ -1,4 +1,4 @@
-import { $, $$, e, won, icon, drinkArt } from './ui.js';
+import { $, $$, e, won, icon, drinkArt, api } from './ui.js';
 import { demoMedia } from './demo-media.js';
 
 const coffee = { name: '아메리카노', art: 'coffee' };
@@ -36,7 +36,8 @@ export function landing() {
     <section class="section-width story-section" id="why"><div class="section-kicker">01 / WHY WE OPEN</div><div class="story-heading"><h2>작은 선택 앞에서<br>멈추는 사람이 없도록.</h2><p>작은 글씨, 낯선 메뉴, 잘못 누른 선택.<br>주문 과정의 작은 어려움이 누군가에게는<br>매장 이용의 큰 장벽이 될 수 있습니다.<br><strong>우리는 주문을 이어갈 수 있는 선택지를 만듭니다.</strong></p></div><div class="situation-grid"><article><span class="situation-number">01</span><h3>잘 안 보일 때도</h3><p>크게 보고, 선명하게 보고,<br>필요한 안내를 들을 수 있게.</p><span class="situation-symbol">Aa<span>+</span></span></article><article><span class="situation-number">02</span><h3>말하기 어려울 때도</h3><p>화면과 키보드로 같은 주문을<br>그대로 이어갈 수 있게.</p><div class="situation-symbol">${icon('keyboard')}</div></article><article><span class="situation-number">03</span><h3>마음이 바뀔 때도</h3><p>온도나 수량을 바꾸고<br>바뀐 내용을 다시 확인할 수 있게.</p><div class="situation-symbol">${icon('refresh')}</div></article></div><a class="under-link" href="/accessibility">접근성 설계와 검증 범위 보기 ${icon('diagonal')}</a></section>
     <section class="feature-section" id="features"><div class="section-width"><div class="section-kicker">02 / ONE ORDER, MANY WAYS</div><div class="section-heading"><h2>방식이 달라져도,<br>이어지는 경험.</h2><p>말을 이해하는 AI와 주문을 확인하는 서버.<br>선택한 내용은 언제나 직접 확인하고 바꿀 수 있어요.</p></div><div class="feature-showcase"><div class="feature-tabs" role="tablist" aria-label="주요 기능"><button role="tab" aria-selected="true" aria-controls="feature-panel" id="feature-tab-0" data-feature="0"><span>01</span><div><h3>자유롭게 오가는 입력</h3><p>말로 담고, 화면으로 고쳐도<br>같은 장바구니를 사용해요.</p></div>${icon('arrow')}</button><button role="tab" aria-selected="false" aria-controls="feature-panel" id="feature-tab-1" data-feature="1" tabindex="-1"><span>02</span><div><h3>필요한 부분만 수정</h3><p>“그중 하나만 차갑게.”<br>변경할 항목을 찾아 바꿔요.</p></div>${icon('arrow')}</button><button role="tab" aria-selected="false" aria-controls="feature-panel" id="feature-tab-2" data-feature="2" tabindex="-1"><span>03</span><div><h3>확인한 뒤에 확정</h3><p>메뉴와 금액을 확인하고<br>마지막 선택은 직접 해요.</p></div>${icon('arrow')}</button></div><div id="feature-panel" class="feature-panel" role="tabpanel" aria-labelledby="feature-tab-0"></div></div></div></section>
     <section class="section-width merchant-section"><div class="section-kicker">03 / OPEN FOR YOUR STORE</div><div class="section-heading"><h2>손님의 주문부터<br>사장님의 운영까지.</h2><a href="/signup" class="btn btn-outline">가상 매장 만들어 보기 ${icon('arrow')}</a></div><div class="merchant-steps"><article><div class="step-illustration step-lime">${icon('store')}<span>MY FIRST STORE</span></div><h3><span>01</span> 가상 매장으로 시작</h3><p>실명·이메일 없이 체험 계정을 만들고<br>나만의 매장 화면을 열어 보세요.</p></article><article><div class="step-illustration step-lavender">${icon('card')}<span>SUBSCRIPTION DEMO</span></div><h3><span>02</span> 구독 과정을 체험</h3><p>요금제를 고르고 월 구독을 경험하세요.<br>카드정보 입력이나 실제 청구는 없어요.</p></article><article><div class="step-illustration step-peach">${icon('grid')}<span>CONNECTED EXPERIENCE</span></div><h3><span>03</span> 주문과 운영을 연결</h3><p>내 매장의 키오스크에서 주문하고<br>운영 화면에서 접수 내역을 확인하세요.</p></article></div></section>
-    <section class="section-width faq-section"><div><div class="section-kicker">A FEW THINGS TO KNOW</div><h2>시작하기 전에<br>궁금한 이야기.</h2></div><div class="faq-list"><details><summary>실제 매장에서도 바로 쓸 수 있나요?</summary><p>현재는 수업 프로젝트용 데모예요. 가상 매장의 주문과 운영 흐름을 체험할 수 있고, 실제 카드 결제·POS·매장 직원과는 연결되어 있지 않습니다.</p></details><details><summary>서비스 이용료와 음료값은 어떻게 다른가요?</summary><p>사이트의 월 요금은 매장 운영자가 서비스를 구독하는 비용을 가정한 금액이에요. 이번 데모에서는 서비스 구독료와 음료값 모두 실제로 결제하지 않습니다.</p></details><details><summary>음성 없이도 주문할 수 있나요?</summary><p>메뉴판과 키보드만으로 주문하고 수정할 수 있어요. 음성으로 시작한 주문을 화면으로 이어가도 선택한 내용이 유지됩니다.</p></details><details><summary>누구나 사용할 수 있다고 검증됐나요?</summary><p>키보드 조작, 읽어주기, 글자 확대 등을 구현했어요. 장애 당사자 테스트와 실제 단말기 환경 검증은 아직 수행하지 않았고 공인 접근성 인증도 받지 않았습니다.</p></details></div></section>
+    <section class="section-width faq-section"><div><div class="section-kicker">A FEW THINGS TO KNOW</div><h2>시작하기 전에<br>궁금한 이야기.</h2></div><div class="faq-list"><details><summary>실제 매장에서도 바로 쓸 수 있나요?</summary><p>지금은 개인 카페와 함께하는 파일럿 단계예요. 공개 데모와 가상 매장은 누구나 체험할 수 있고, 실제 매장은 <a href="/pilot">파일럿 신청</a> 후 매장 계정과 등록한 태블릿으로 운영합니다. 음식값은 지금처럼 카운터에서 결제하고, 카드 결제·POS 자동 연동은 아직 없습니다.</p></details><details><summary>서비스 이용료와 음료값은 어떻게 다른가요?</summary><p>사이트의 월 요금은 매장 운영자가 서비스를 구독하는 비용을 가정한 금액이에요. 이번 데모에서는 서비스 구독료와 음료값 모두 실제로 결제하지 않습니다.</p></details><details><summary>음성 없이도 주문할 수 있나요?</summary><p>메뉴판과 키보드만으로 주문하고 수정할 수 있어요. 음성으로 시작한 주문을 화면으로 이어가도 선택한 내용이 유지됩니다.</p></details><details><summary>누구나 사용할 수 있다고 검증됐나요?</summary><p>키보드 조작, 읽어주기, 글자 확대 등을 구현했어요. 장애 당사자 테스트와 실제 단말기 환경 검증은 아직 수행하지 않았고 공인 접근성 인증도 받지 않았습니다.</p></details></div></section>
+    <section class="section-width pilot-callout" aria-labelledby="pilot-callout-heading"><div><div class="section-kicker">NOW OPEN · PILOT 2026</div><h2 id="pilot-callout-heading">첫 파일럿 매장을<br>찾고 있어요.</h2><p>개인 카페 1~3곳과 4주 동안 함께 운영합니다.<br>파일럿 기간 비용은 0원, 계산·POS 흐름은 그대로 둬요.</p></div><ul class="pilot-points">${ticks(['가진 태블릿으로 시작 (없으면 빌려드려요)', '음식값은 지금처럼 카운터에서 결제', '설치·메뉴 등록을 팀이 함께 진행', '4주 뒤 측정 결과와 운영 보고서 공유'])}</ul><a class="btn btn-dark btn-lg" href="/pilot">파일럿 신청하기 ${icon('arrow')}</a></section>
     <section class="section-width closing-cta"><span class="closing-spark" aria-hidden="true">✳</span><div><div class="section-kicker">LET'S OPEN THE POSSIBILITIES</div><h2>우리 매장의 다음 주문,<br>더 많은 방식으로.</h2></div><a class="btn btn-dark btn-lg" href="/kiosk">지금 체험하기 ${icon('diagonal')}</a></section>
   </div>`;
 }
@@ -75,6 +76,7 @@ export function information(kind) {
   return `<section class="section-width prose-page"><div class="eyebrow">${privacy ? 'DEMO DATA & PRIVACY' : 'DESIGNED WITH CHOICE'}</div><h1>${privacy ? '체험 데이터 안내' : '접근성과 선택권'}</h1><p class="prose-lead">${privacy ? '데모에서 어떤 정보가 오가는지 설명합니다.' : '필요한 기능을 직접 고르고, 편한 방식으로 주문할 수 있도록 설계했습니다.'}</p>${privacy ? `
     <h2>실제 개인정보 없이 시작</h2><p>가입은 준비된 가상 매장을 고르는 체험 과정입니다. 실명·이메일·전화번호·비밀번호·카드번호 입력란을 제공하지 않습니다. 임의의 매장 식별자와 세션 쿠키로 체험 매장을 연결합니다.</p>
     <h2>매장 계정(파일럿 점주)</h2><p>실제 매장을 운영하는 점주는 매장 계정을 만들 수 있습니다. 이때 <b>이메일 주소</b>와 비밀번호를 받습니다. 비밀번호는 복원할 수 없는 해시로만 저장합니다. 이메일은 로그인과 계정 관련 연락에만 쓰며, 매장 계정을 삭제하면 즉시 함께 삭제됩니다. 매장 계정의 매장은 자동 정리 대상이 아니며, 연결한 키오스크 기기 이름과 마지막 접속 시각을 저장합니다.</p>
+    <h2>파일럿 신청</h2><p>파일럿 신청 양식에서는 <b>매장 이름, 업종, 지역(선택), 연락처(이메일 또는 전화번호), 남긴 메시지(선택)</b>를 받습니다. 파일럿 안내 연락에만 쓰고, 신청 후 1년이 지나면 자동으로 삭제합니다. 그 전에라도 삭제를 요청하면 바로 지웁니다. 제3자에게 제공하거나 AI 처리에 보내지 않습니다.</p>
     <h2>서버와 브라우저에 남는 정보</h2><p>서버에는 가상 매장, 선택한 요금제, 메뉴 설정, 장바구니, 체험 주문, 추천 안내·담기·주문 포함 기록, 생성한 운영 보고서, 도움 요청과 가상 구독·장비 견적 내역이 저장됩니다. 메뉴별로 남긴 조리 요청은 장바구니와 확정 주문에 포함되며, 확정 뒤에는 해당 체험 매장의 주문 화면에서 볼 수 있습니다. 브라우저에는 세션 쿠키와 언어·글자 크기·이미지 크기·대비·읽어주기 설정을 저장합니다.</p>
     <h2>음성·텍스트의 AI 전송</h2><p>키오스크에 들어가면 브라우저가 마이크 권한을 요청하며, 허용하면 버튼 없이 발화 후보를 감지합니다. 로컬에서 감지한 최대 20초 구간을 OpenAI API로 보내 글자로 변환하며 조용한 대기 구간은 보내지 않습니다. 대화 쉬기로 감지를 멈출 수 있고, 안내 재생·요청 처리·숨겨진 탭에서는 감지를 쉽니다. 화면을 떠나면 마이크 연결을 해제합니다. 인식한 문장은 화면에 표시되고 주문 해석으로 자동 전달되어 메뉴나 보기 설정을 바꿉니다. 주문 확정은 확인 화면에서 버튼을 누르거나 별도의 확인 발화를 한 뒤 이뤄집니다. 원하면 글자 입력을 열어 직접 수정 요청을 입력할 수 있습니다. 주문 해석에는 입력한 문장, 메뉴와 현재 장바구니, 브라우저 메모리의 최근 네 발화가 OpenAI로 전송됩니다. 읽어주기를 켜면 안내 문장도 OpenAI로 전송해 AI 합성 음성을 만듭니다. 합성 음성은 서버 메모리에서 최대 16개·5분 동안 재사용하며 파일에 저장하지 않습니다. 최근 대화는 수동 주문 변경·체험 종료 시 비우며 파일이나 브라우저 저장소에 저장하지 않습니다. 이름·연락처 등 개인정보는 입력하거나 말하지 마세요.</p><p>앱 서버는 음성 원본과 대화 원문을 파일·데이터베이스·요청 로그에 보관하지 않습니다. 외부 API 제공업체의 처리·보관 정책은 별도로 적용됩니다. <a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener noreferrer">OpenAI 데이터 관리 문서</a>에서 확인할 수 있습니다.</p>
     <h2>점주 운영 보고서</h2><p>점주가 AI 보고서를 생성할 때 해당 매장의 체험 주문 건수·금액과 추천 조합별 집계 등 요약 통계를 사용합니다. 예시 보고서는 가상 데이터로 구성됩니다.</p>
@@ -85,4 +87,39 @@ export function information(kind) {
     <h2>수정과 최종 확인</h2><p>장바구니에서 수량·온도를 바꾸거나 메뉴를 삭제할 수 있습니다. AI는 변경 의도를 해석하고 서버가 유효한 메뉴·옵션·수량을 검증합니다. 주문 확정은 확인 화면에서 사용자가 버튼을 누르거나 별도의 확인 발화를 한 뒤 이뤄집니다. 추천이나 단순 담기 요청만으로 확정하지 않습니다.</p>
     <h2>검증 범위와 남은 과제</h2><p>이 프로젝트의 소프트웨어 점검 결과는 저장소 문서에 기록합니다. 장애 당사자 사용자 테스트, 실제 단말기 설치 높이·촉각 조작부·결제기 접근성, 소음 환경의 음성 성능은 별도 검증이 필요합니다. 모든 장애 유형의 이용 가능성을 검증했거나 공인 접근성 인증을 받았다고 주장하지 않습니다.</p>
     <h2>참고 기준과 연구</h2><ul><li><a href="https://www.w3.org/TR/WCAG22/" target="_blank" rel="noopener noreferrer">W3C WCAG 2.2</a> — 키보드 조작, 대비, 상태 안내 등의 웹 접근성 기준</li><li><a href="https://speechaccessibilityproject.beckman.illinois.edu/" target="_blank" rel="noopener noreferrer">Speech Accessibility Project</a> — 다양한 발화 특성과 음성인식 접근성</li><li><a href="https://guide.tossplace.com/operate/accessibility-mode" target="_blank" rel="noopener noreferrer">토스플레이스 접근성 안내</a> — 지원 모델과 기능별 동작</li></ul>`}<div class="button-row"><a class="btn btn-dark" href="/kiosk">키오스크 체험하기 ${icon('arrow')}</a><a class="text-link" href="${privacy ? '/accessibility' : '/privacy'}">${privacy ? '접근성 안내' : '체험 데이터 안내'}</a></div></section>`;
+}
+
+const storeTypes = [['cafe', '카페'], ['bakery', '베이커리'], ['restaurant', '음식점'], ['other', '기타']];
+
+export function pilot() {
+  return `<section class="onboarding section-width pilot-page"><div class="onboarding-story"><div class="eyebrow"><span class="status-dot"></span> PILOT 2026 · NOW OPEN</div><h1>우리 매장과<br>함께 시작해요.</h1><p>Open Kiosk는 개인 카페와 함께 4주 파일럿을 운영합니다.<br>신청을 남겨 주시면 영업일 3일 안에 연락드려요.</p>
+    <ul class="tick-list pilot-list">${ticks(['파일럿 4주 동안 비용 0원', '가진 태블릿으로 시작 (없으면 빌려드려요)', '음식값은 지금처럼 카운터에서 결제, POS 흐름 그대로', '메뉴 등록·기기 연결을 팀이 함께 진행', '끝나면 측정 결과를 그대로 공유, 계속 쓸지와 가격은 매장이 결정'])}</ul>
+    <p class="muted small">먼저 둘러보고 싶다면 <a class="under-link" href="/kiosk">공개 데모 키오스크</a>나 <a class="under-link" href="/signup">가상 매장</a>을 체험해 보세요.</p></div>
+  <form id="pilot-form" class="form-card" novalidate><span class="step-overline">PILOT APPLICATION</span><h2>파일럿 신청</h2><p class="muted">필수 항목은 매장 이름과 연락처뿐이에요.</p>
+    <label class="field"><span>매장 이름</span><input name="store_name" maxlength="40" required autocomplete="organization"></label>
+    <label class="field"><span>업종</span><select name="store_type">${storeTypes.map(([v, label]) => `<option value="${v}">${label}</option>`).join('')}</select></label>
+    <label class="field"><span>지역 (선택)</span><input name="region" maxlength="40" placeholder="예: 서울 마포구"></label>
+    <label class="field"><span>연락처 (이메일 또는 휴대폰 번호)</span><input name="contact" maxlength="100" required autocomplete="email" inputmode="email"></label>
+    <label class="field"><span>하고 싶은 말 (선택)</span><textarea name="message" maxlength="500" rows="3" placeholder="예: 주말 점심에 줄이 길어요. 어르신 손님이 많아요."></textarea></label>
+    <label class="pilot-trap" aria-hidden="true">웹사이트<input name="website" tabindex="-1" autocomplete="off"></label>
+    <label class="check-field"><input type="checkbox" name="consent" required><span>파일럿 안내 연락을 위해 매장 이름·연락처를 수집·이용하는 데 동의합니다. 신청 정보는 1년 뒤 삭제하고, 요청하면 바로 삭제합니다. <a href="/privacy" target="_blank" rel="noopener">자세히</a></span></label>
+    <p id="pilot-error" class="form-error" role="alert"></p>
+    <button class="btn btn-dark full-width" type="submit">신청 보내기 ${icon('arrow')}</button>
+  </form></section>`;
+}
+
+export function bindPilot() {
+  let alive = true;
+  $('#pilot-form').onsubmit = async (event) => {
+    event.preventDefault(); const form = event.currentTarget; const button = $('button[type=submit]', form);
+    button.disabled = true; $('#pilot-error').textContent = '';
+    const data = new FormData(form);
+    try {
+      await api('/api/pilot-requests', { method: 'POST', body: { store_name: data.get('store_name'), store_type: data.get('store_type'), region: data.get('region'), contact: data.get('contact'), message: data.get('message'), website: data.get('website'), privacy_consent: data.has('consent') } });
+      if (!alive) return;
+      form.outerHTML = `<div class="form-card pilot-done" role="status" tabindex="-1"><span class="round-check">${icon('check')}</span><h2>신청을 받았어요.</h2><p class="muted">영업일 3일 안에 남겨 주신 연락처로 연락드릴게요. 그 사이 <a class="under-link" href="/kiosk">데모 키오스크</a>를 매장 직원분들과 함께 써 보셔도 좋아요.</p></div>`;
+      $('.pilot-done').focus();
+    } catch (err) { if (alive) { $('#pilot-error').textContent = err.message; button.disabled = false; } }
+  };
+  return () => { alive = false; };
 }

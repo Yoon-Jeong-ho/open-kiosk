@@ -75,6 +75,7 @@
 - [서비스 사이트 조사와 디자인 결정](docs/DESIGN_RESEARCH.md)
 - [검증 결과와 한계](docs/VALIDATION.md)
 - [음식값 결제·POS 연동 결정과 주방 알림 검토](docs/PAYMENT_POS.md)
+- [서비스 런치 체크리스트 (2차 발표)](docs/LAUNCH_CHECKLIST.md)
 - [서버 실행과 공개 파일 구분](docs/OPERATIONS.md)
 - [공개 HTTPS 배포 계획](docs/DEPLOYMENT_PLAN.md)
 - [사용자 테스트 계획·기록 양식·결과 템플릿](docs/USER_TEST_PLAN.md)

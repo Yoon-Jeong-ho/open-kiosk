@@ -63,3 +63,10 @@ http://localhost:8418 을 엽니다. 별칭·주소·계정·SSH 설정은 각�
 - 점주 비밀번호 재설정: `node scripts/set-password.mjs owner@example.com` 실행 후 새 비밀번호 입력. 그 점주의 모든 로그인 세션이 끝납니다.
 - 매장 계정의 매장은 자동 정리에서 제외됩니다. 체험 매장만 7일 정리 규칙을 따릅니다.
 - AI 금액 예산은 `.env`의 `OPEN_KIOSK_*_USD` 값으로 조정합니다. 합계는 DB의 `ai_spend` 테이블에서 확인합니다.
+
+## 런치 운영 도구
+
+- 공개 주소 점검: `node scripts/smoke.mjs https://<공개 주소>` (노트북에서, 배포 후마다)
+- 점주 파일럿 신청 보기: `node scripts/pilot-requests.mjs` (CSV, 연락처 포함이므로 공개 장소·저장소에 붙여 넣지 않음). 삭제 요청 시 `--delete <id>`. 신청은 1년 뒤 자동 삭제.
+- 발표용 시연 매장: `node scripts/seed-demo.mjs showcase@<도메인>` 후 비밀번호 입력. 9주치 가상 주문으로 리포트를 채움. 실제 주문이 있는 매장은 거부.
+- 순서와 문제 해결은 [런치 체크리스트](LAUNCH_CHECKLIST.md).

@@ -72,6 +72,10 @@ db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=50
     day TEXT NOT NULL, store_id TEXT NOT NULL, micro_usd INTEGER NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(day, store_id)
   );
+  CREATE TABLE IF NOT EXISTS pilot_requests(
+    id TEXT PRIMARY KEY, store_name TEXT NOT NULL, region TEXT NOT NULL DEFAULT '', contact TEXT NOT NULL,
+    store_type TEXT NOT NULL DEFAULT '', message TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS merchant_reports(
     store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
     period TEXT NOT NULL, fingerprint TEXT NOT NULL, report TEXT NOT NULL, created INTEGER NOT NULL,
@@ -119,6 +123,20 @@ db.exec("CREATE INDEX IF NOT EXISTS orders_store_status ON orders(store_id,statu
 db.prepare("INSERT OR IGNORE INTO stores(id,name,plan,created) VALUES ('demo','OPEN GARDEN','demo',?)").run(Date.now());
 db.exec('COMMIT');
 
+const appVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+// Which commit is running, for the health check after a deploy. OPEN_KIOSK_COMMIT wins; otherwise read .git.
+function runningCommit() {
+  if (/^[0-9a-f]{7,40}$/.test(env.OPEN_KIOSK_COMMIT || '')) return env.OPEN_KIOSK_COMMIT.slice(0, 12);
+  try {
+    const head = readFileSync(join(root, '.git', 'HEAD'), 'utf8').trim();
+    const ref = head.startsWith('ref: ') ? head.slice(5) : null;
+    const sha = !ref ? head : existsSync(join(root, '.git', ref)) ? readFileSync(join(root, '.git', ref), 'utf8').trim()
+      : (readFileSync(join(root, '.git', 'packed-refs'), 'utf8').split('\n').find((l) => l.endsWith(' ' + ref)) || '').split(' ')[0];
+    return /^[0-9a-f]{40}$/.test(sha) ? sha.slice(0, 12) : null;
+  } catch { return null; }
+}
+const appCommit = runningCommit();
+const startedAt = Date.now();
 const now = () => Date.now();
 const uid = () => randomBytes(12).toString('hex');
 const hash = (s) => createHash('sha256').update(s).digest('hex');
@@ -420,7 +438,7 @@ async function handle(req, res) {
     if (allowedHosts.length && !allowedHosts.includes(url.hostname.toLowerCase())) throw new AppError(403, '허용되지 않은 서비스 주소예요.');
     if (path.startsWith('/api/')) {
       limit(`all:${clientIp(req)}`, 400, 60000);
-      if (!['GET', 'POST', 'PATCH'].includes(method)) throw new AppError(405, '지원하지 않는 요청이에요.');
+      if (!['GET', 'POST', 'PATCH', ...(path === '/api/health' ? ['HEAD'] : [])].includes(method)) throw new AppError(405, '지원하지 않는 요청이에요.');
       // Demonstration POS webhook: server-to-server, authenticated by an HMAC signature instead of the browser checks below.
       if (path === '/api/payments/pos-mock/webhook') {
         if (!posMockSecret) throw new AppError(404, '요청한 기능을 찾지 못했어요.');
@@ -434,12 +452,41 @@ async function handle(req, res) {
         const outcome = applyPosEvent(null, webhookId, event);
         return json(res, 200, { ok: true, ...outcome });
       }
-      if (method !== 'GET') {
+      if (!['GET', 'HEAD'].includes(method)) {
         const origin = req.headers.origin;
         if (req.headers['x-open-kiosk'] !== '1' || (origin && new URL(origin).host !== req.headers.host)) throw new AppError(403, '이 사이트에서 다시 시도해 주세요.', 'origin_rejected');
       }
-      if (method === 'GET' && path === '/api/health') return json(res, 200, { ok: true, demo: true, ai_configured: !!key, version: '0.1.0' });
+      if (['GET', 'HEAD'].includes(method) && path === '/api/health') {
+        // Uptime monitors call this every few minutes: it checks the database answers and reports what is running.
+        let database = 'ok'; let aiBudget = 'ok';
+        try {
+          db.prepare('SELECT 1 FROM stores WHERE id=?').get('demo');
+          const spent = db.prepare('SELECT COALESCE(SUM(micro_usd),0) AS n FROM ai_spend WHERE day=?').get(day()).n;
+          if (spent >= budgets.globalDaily) aiBudget = 'exhausted';
+        } catch { database = 'error'; }
+        return json(res, database === 'ok' ? 200 : 503, {
+          ok: database === 'ok', demo: true, version: appVersion, commit: appCommit,
+          uptime_s: Math.round((now() - startedAt) / 1000), database, ai_configured: !!key, ai_budget: aiBudget,
+        });
+      }
       if (method === 'GET' && path === '/api/config') return json(res, 200, { plans, presets, equipmentOptions, ai_available: !!key });
+      if (method === 'POST' && path === '/api/pilot-requests') {
+        limit(`pilot:${clientIp(req)}`, 5, 3600000);
+        limit('pilot:all', 200, 86400000);
+        const body = await readBody(req, 4000);
+        const text = (v, max) => typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '';
+        const storeName = text(body.store_name, 40); const contact = text(body.contact, 100);
+        // Bots fill every field; people never see this one.
+        if (text(body.website, 200)) return json(res, 201, { ok: true });
+        if (!storeName) throw new AppError(400, '매장 이름을 입력해 주세요.', 'invalid_store_name');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact) && !/^0\d{1,2}-?\d{3,4}-?\d{4}$/.test(contact)) throw new AppError(400, '연락받을 이메일이나 전화번호를 확인해 주세요.', 'invalid_contact');
+        if (body.privacy_consent !== true) throw new AppError(400, '연락처 수집·이용에 동의해 주세요.', 'consent_required');
+        const storeType = ['cafe', 'bakery', 'restaurant', 'other'].includes(body.store_type) ? body.store_type : 'other';
+        db.prepare('INSERT INTO pilot_requests(id,store_name,region,contact,store_type,message,created) VALUES (?,?,?,?,?,?,?)')
+          .run(uid(), storeName, text(body.region, 40), contact, storeType, text(body.message, 500), now());
+        console.log(JSON.stringify({ event: 'pilot_request' }));
+        return json(res, 201, { ok: true });
+      }
       if (method === 'POST' && path === '/api/auth/demo') {
         limit(`signup:${clientIp(req)}`, 15, 3600000);
         const body = await readBody(req);
@@ -897,7 +944,11 @@ async function handle(req, res) {
       throw new AppError(404, '요청한 기능을 찾지 못했어요.');
     }
     if (!['GET', 'HEAD'].includes(method)) throw new AppError(405, '지원하지 않는 요청이에요.');
-    const pages = ['/', '/pricing', '/signup', '/login', '/checkout', '/dashboard', '/kiosk', '/kiosk/pair', '/kitchen', '/tour', '/privacy', '/accessibility'];
+    if (path === '/robots.txt') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
+      return res.end(method === 'HEAD' ? undefined : 'User-agent: *\nDisallow: /api/\nDisallow: /dashboard\nDisallow: /checkout\nDisallow: /kiosk/pair\nDisallow: /kitchen\nAllow: /\n');
+    }
+    const pages = ['/', '/pricing', '/signup', '/login', '/checkout', '/dashboard', '/kiosk', '/kiosk/pair', '/kitchen', '/tour', '/privacy', '/accessibility', '/pilot'];
     let relative = pages.includes(path) ? 'index.html' : decodeURIComponent(path).replace(/^\//, '');
     if (!/^(index\.html|favicon\.svg|style\.css|kiosk\.css|menu-information\.css|js\/[a-z-]+\.js|media\/voice-order-demo\.(mp4|jpg|vtt)|media\/voice-sample-0[1-4]\.mp3|media\/menu-sample-0[1-3]\.mp3)$/.test(relative)) throw new AppError(404, '페이지를 찾지 못했어요.');
     const file = join(publicDir, relative);
@@ -942,6 +993,8 @@ const cleanup = setInterval(() => {
   db.prepare("DELETE FROM orders WHERE store_id='demo' AND created<?").run(now() - 86400000);
   db.prepare("DELETE FROM recommendation_events WHERE (store_id='demo' OR shown_at IS NULL) AND issued_at<?").run(now() - 86400000);
   db.prepare("DELETE FROM help_requests WHERE store_id='demo' AND created<?").run(now() - 86400000);
+  // Pilot applications are kept for one year (stated on /privacy), then removed.
+  db.prepare('DELETE FROM pilot_requests WHERE created<?').run(now() - 365 * 86400000);
   db.prepare('DELETE FROM pos_events WHERE received<?').run(now() - 30 * 86400000);
 }, 3600000);
 cleanup.unref();
