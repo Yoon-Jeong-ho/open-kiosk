@@ -164,3 +164,8 @@ test('every kiosk language tells the customer to pay at the counter with number 
     assert.match(text, /12/); assert.match(text, /11,200/);
   }
 });
+
+test('the demonstration POS webhook is off unless a secret is configured', async () => {
+  const r = await fetch(base + '/api/payments/pos-mock/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(r.status, 404);
+});
