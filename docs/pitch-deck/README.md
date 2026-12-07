@@ -1,9 +1,30 @@
-# Open Kiosk 2차 발표 자료
+# Open Kiosk 발표 자료
 
-2026년 12월 10일 발표를 위한 HTML 원본 17장입니다. 12월 7일 저장소의 제품 동작과 검증 범위에 맞춰 내용을 수정했습니다.
+**대화에 맞춰 화면이 바뀌는 AI 음성 키오스크**
 
-- `deck.json`은 발표 순서와 섹션을 정의합니다.
-- `deck.css`는 공통 스타일입니다.
-- `slides/*.html`에는 발표 본문과 발표자 노트(`aside`)가 들어 있습니다.
+[![Open Kiosk 2차 투자 발표 표지](files/cover.png)](files/Open-Kiosk-IR.pdf)
 
-[사업 모델](../BUSINESS_MODEL.md)에서 요금별 원가와 12주 검증 계획을 확인할 수 있습니다. AI 가상 사용자 점검과 로컬 기능 검증은 관찰한 범위만 담았습니다. 실제 이용자 시험, 공개 서비스 배포와 유료 매장 확보는 계획 단계입니다.
+## 2차 투자 발표
+
+본문 15장과 질의응답용 부록 5장입니다. 두 사람이 약 7분 동안 발표하며, 31초 시연 영상은 별도로 재생합니다.
+
+| 자료 | 용도 |
+| --- | --- |
+| [PDF 바로 보기](files/Open-Kiosk-IR.pdf) | 설치 없이 슬라이드 20장을 봅니다. |
+| [PowerPoint 내려받기](https://github.com/Yoon-Jeong-ho/open-kiosk/raw/refs/heads/main/docs/pitch-deck/files/Open-Kiosk-IR.pptx) | 슬라이드를 편집하고 페이지별 발표자 노트와 출처를 확인합니다. |
+| [두 사람의 대본 읽기](speaker-notes.md) | GitHub에서 페이지별 멘트와 발표 시간, 계산 근거를 봅니다. |
+| [영상이 들어 있는 대본 내려받기](https://github.com/Yoon-Jeong-ho/open-kiosk/raw/refs/heads/main/docs/pitch-deck/files/Open-Kiosk-speaker-notes.html) | HTML 파일을 저장한 뒤 브라우저로 엽니다. 2쪽에서 합성 음성 시연을 재생할 수 있습니다. 슬라이드와 영상은 오프라인에서도 열립니다. |
+| [시연 영상 MP4](../../public/media/voice-order-demo.mp4) · [한국어 자막 VTT](../../public/media/voice-order-demo.vtt) | 글자와 사진을 키운 뒤 주문을 고치고 옵션을 더하는 과정을 보여 줍니다. |
+
+### 발표 순서와 근거
+
+- [1~7쪽 · 발표자 A](speaker-notes.md#part-a) — 음성에 따라 달라지는 메뉴판, 주문 접수와 보고서, [특허 후보와 모의 실험](speaker-notes.md#patent), [사용자 시험 계획](../USER_TEST_PLAN.md)
+- [8~15쪽 · 발표자 B](speaker-notes.md#part-b) — 개인 카페와 음식점의 도입 비용, [요금별 기여이익과 손익분기점](../BUSINESS_MODEL.md), [첫 매장 제안서](../pilot/PILOT_PROPOSAL.md), 출시와 투자 제안
+- [16~20쪽 · 부록](speaker-notes.md#qa) — 음성 사용량 가정, 장비 견적과 해지 조건, [선행문헌 4건과 청구항](speaker-notes.md#prior-art)
+
+실제 이용자 시험과 유료 계약은 계획 단계입니다. [기능 검증 기록](../VALIDATION.md)과 [AI 가상 사용자 점검](../user-test/BLIND_TEST_2026-12-06.md)을 구분해 확인할 수 있습니다. 6쪽의 재질문 횟수는 미리 구성한 12개 상황을 비교한 결과입니다. 특허는 출원 검토 단계입니다.
+
+## 이전 발표 자료
+
+- [1차 발표 PDF 38장](files/Open-Kiosk-midterm.pdf) · [시연 흐름](../FIRST_PRESENTATION.md) — 당시의 사업 가정과 가상 사용자 예시를 담은 기록입니다. 공유본은 작성자 정보를 지우고 마지막 장의 발표용 로컬 링크를 비활성화했습니다.
+- [2차 발표 초기 HTML 17장](slides/) · [순서](deck.json) · [스타일](deck.css) — 수정 전 자료입니다. 최종 발표는 위의 20장 버전을 사용합니다.

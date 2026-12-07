@@ -4,6 +4,8 @@
 
 접근성 있는 주문 경험과 매장 운영자용 구독 서비스를 함께 검증하는 2인 대학 수업 프로젝트입니다.
 
+**[1·2차 발표 자료 모음](docs/pitch-deck/README.md)** · [2차 발표 PDF](docs/pitch-deck/files/Open-Kiosk-IR.pdf) · [PPT 내려받기](https://github.com/Yoon-Jeong-ho/open-kiosk/raw/refs/heads/main/docs/pitch-deck/files/Open-Kiosk-IR.pptx) · [2인 발표 대본](docs/pitch-deck/speaker-notes.md) · [31초 음성 시연](public/media/voice-order-demo.mp4)
+
 > 서비스 사이트·구독 데모·운영 화면·키오스크가 연결된 교육용 데모입니다. 음성 주문, 조리 요청 전달, AI 월간 운영 보고서와 주요 브라우저 흐름을 검증했습니다.
 > Open Kiosk는 프로젝트 가칭이며, 이름의 상표·도메인 사용 가능 여부는 검증하지 않았습니다.
 
