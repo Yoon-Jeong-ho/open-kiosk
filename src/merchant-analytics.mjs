@@ -29,7 +29,7 @@ function countEvent(funnel, event) {
   if (event.order_id) funnel.confirmed++;
 }
 
-export function aggregateMerchantAnalytics({ period, at, coverageStart, orders, recommendations }) {
+export function aggregateMerchantAnalytics({ period, at, coverageStart, orders, recommendations, includePayments = false }) {
   const { start, end, previousStart } = analyticsRange(period, at);
   const cutoff = Math.min(end, at + 1);
   const previousCutoff = period === 'month' ? cutoff - (end - start) : start;
@@ -55,6 +55,7 @@ export function aggregateMerchantAnalytics({ period, at, coverageStart, orders, 
   const combos = new Map();
   const budgetGroups = new Map();
   const funnel = emptyFunnel();
+  let paidRecommendations = 0;
   for (const event of recommendations) {
     if (event.shown_at == null || event.shown_at < Math.max(start, coverageStart) || event.shown_at >= cutoff) continue;
     if (!combos.has(event.products)) {
@@ -64,6 +65,7 @@ export function aggregateMerchantAnalytics({ period, at, coverageStart, orders, 
     }
     const combo = combos.get(event.products);
     countEvent(funnel, event);
+    if (event.order_id && event.paid_at != null) paidRecommendations++;
     countEvent(combo, event);
     combo.store_picks += Number(event.store_pick);
     if (event.budget !== null) {
@@ -78,6 +80,13 @@ export function aggregateMerchantAnalytics({ period, at, coverageStart, orders, 
       ...(period === 'month' && { previous_from: kstDate(previousStart), previous_to: kstDate(previousCutoff - 1) }),
     },
     totals: rollup(currentOrders),
+    ...(includePayments && {
+      payments: {
+        ...rollup(currentOrders.filter((order) => order.paid_at != null)),
+        simulated_amount: currentOrders.filter((order) => order.simulated).reduce((sum, order) => sum + order.total, 0),
+        recommendations: paidRecommendations,
+      },
+    }),
     previous: coverageStart <= previousStart
       ? rollup(orders.filter((order) => order.created >= previousStart && order.created < previousCutoff))
       : null,
@@ -93,7 +102,10 @@ export function aggregateMerchantAnalytics({ period, at, coverageStart, orders, 
 export function evidenceFor(analytics) {
   const evidence = [];
   if (analytics.totals.orders) {
-    evidence.push({ id: 'orders', detail: `확정 주문 ${analytics.totals.orders}건 · 주문액 ${won(analytics.totals.amount)} · 평균 주문액 ${won(analytics.totals.average)}`, small: analytics.totals.orders < 5 });
+    const paid = analytics.payments;
+    const paymentDetail = paid ? ` · 이 중 결제 확인 ${paid.orders}건 ${won(paid.amount)}` : '';
+    const simulated = paid?.simulated_amount ? ` (POS 시연 ${won(paid.simulated_amount)} 포함)` : '';
+    evidence.push({ id: 'orders', detail: `확정 주문 ${analytics.totals.orders}건 · 주문액 ${won(analytics.totals.amount)} · 평균 주문액 ${won(analytics.totals.average)}${paymentDetail}${simulated}`, small: analytics.totals.orders < 5 });
     const { hour, orders } = analytics.peak;
     evidence.push({ id: 'peak', detail: `${hour}~${hour + 1}시 확정 주문 ${orders}건 · 기간 전체 ${analytics.totals.orders}건`, small: orders < 5 });
   }

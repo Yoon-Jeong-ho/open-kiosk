@@ -10,7 +10,7 @@ import { catalog, plans, presets, equipmentOptions } from './catalog.mjs';
 import { AppError, applyOperations, cartForDisplay, pricedCart } from './cart.mjs';
 import { generateMerchantReport, interpret, transcribe, synthesize, configureAI } from './ai.mjs';
 import { hashPassword, verifyPassword, decoyHash, checkCredentials } from './passwords.mjs';
-import { budgetConfig, storeLimit, checkBudget } from './ai-budget.mjs';
+import { budgetConfig, storeLimit, budgetEstimate, checkBudget } from './ai-budget.mjs';
 import { resolveOrderRequest } from './order-intent.mjs';
 import { demonstrationInformation } from './menu-information.mjs';
 import { menuQuestion, informationReply } from '../public/js/menu-information.js';
@@ -19,6 +19,7 @@ import { utteranceLanguage } from '../public/js/conversation.js';
 import { validateRecommendations } from './recommendations.mjs';
 import { checkRecommendationChoice, closeRecommendations, issueRecommendations, recordRecommendationAdd, recordRecommendationDisplay } from './recommendation-events.mjs';
 import { aggregateMerchantAnalytics, analyticsRange, evidenceFor } from './merchant-analytics.mjs';
+import { buildMonthlyReport } from './monthly-report.mjs';
 import { reportExample, reportExampleOptions } from './report-examples.mjs';
 import { mockEvent, newWebhookId, parseEvent, posOrderId, transition, verifySignature } from './pos-mock.mjs';
 
@@ -118,6 +119,9 @@ if (!db.prepare('PRAGMA table_info(orders)').all().some(({ name }) => name === '
 }
 db.exec(`CREATE TABLE IF NOT EXISTS pos_events(id TEXT PRIMARY KEY, store_id TEXT NOT NULL, order_id TEXT, type TEXT NOT NULL, result TEXT NOT NULL, received INTEGER NOT NULL);
   CREATE UNIQUE INDEX IF NOT EXISTS orders_pos_id ON orders(pos_order_id) WHERE pos_order_id IS NOT NULL;`);
+if (!db.prepare('PRAGMA table_info(pos_events)').all().some(({ name }) => name === 'event_hash')) {
+  db.exec('ALTER TABLE pos_events ADD COLUMN event_hash TEXT');
+}
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS orders_daily_number ON orders(store_id,business_day,number)');
 db.exec("CREATE INDEX IF NOT EXISTS orders_store_status ON orders(store_id,status)");
 db.prepare("INSERT OR IGNORE INTO stores(id,name,plan,created) VALUES ('demo','OPEN GARDEN','demo',?)").run(Date.now());
@@ -144,6 +148,10 @@ const day = () => new Date().toISOString().slice(0, 10);
 const key = env.OPEN_KIOSK_AI_DISABLED === '1' ? '' : (env.OPENAI_API_KEY || '').trim();
 const aiModel = env.OPENAI_MODEL || 'gpt-5-mini';
 const budgets = budgetConfig(env);
+const publicPlans = Object.fromEntries(Object.entries(plans).map(([id, plan]) => {
+  const scope = storeLimit(budgets, { hasAccount: true, plan: id });
+  return [id, { ...plan, estimatedVoiceOrders: budgetEstimate(budgets, scope) }];
+}));
 configureAI({ effort: env.OPENAI_REASONING_EFFORT });
 const DAY = 86400000;
 const PAYMENT_WINDOW = 15 * 60000;      // an order left unpaid at the counter expires after 15 minutes
@@ -262,11 +270,25 @@ function staff(req) {
   return { store, via: 'kitchen', device: { id: device_id, name: device_name }, check: () => !!db.prepare("SELECT 1 FROM devices WHERE token_hash=? AND kind='kitchen'").get(token_hash) };
 }
 function optionalMerchant(req) { try { return merchant(req); } catch { return null; } }
-function aiBudgetStatus(storeId) {
-  const scope = storeLimit(budgets, { storeId, hasAccount: hasAccount(storeId) });
+function aiScope(storeId) {
+  const store = db.prepare('SELECT plan FROM stores WHERE id=?').get(storeId);
+  return storeLimit(budgets, { storeId, hasAccount: hasAccount(storeId), plan: store?.plan });
+}
+function dailyAIStatus(cost = 0) {
+  const date = day();
+  const spent = db.prepare('SELECT COALESCE(SUM(micro_usd),0) AS n FROM ai_spend WHERE day=?').get(date).n;
+  const calls = db.prepare('SELECT requests FROM usage WHERE day=?').get(date)?.requests ?? 0;
+  return calls >= budgets.dailyCalls || spent >= budgets.globalDaily || spent + cost > budgets.globalDaily ? 'exhausted' : 'ok';
+}
+function aiBudgetStatus(storeId, cost = 0) {
+  const scope = aiScope(storeId);
   const prefix = scope.period === 'day' ? day() : day().slice(0, 7);
   const spent = db.prepare("SELECT COALESCE(SUM(micro_usd),0) AS spent FROM ai_spend WHERE store_id=? AND day LIKE ? || '%'").get(storeId, prefix).spent;
-  return { period: scope.period, limit_usd: scope.limit / 1e6, spent_usd: spent / 1e6 };
+  return {
+    period: scope.period, limit_usd: scope.limit / 1e6, spent_usd: spent / 1e6,
+    estimated_orders_left: budgetEstimate(budgets, scope, spent),
+    configured: !!key, daily_status: dailyAIStatus(cost), store_exhausted: spent >= scope.limit || spent + cost > scope.limit,
+  };
 }
 function eligibleForKitOffer(storeId) {
   return !db.prepare("SELECT 1 FROM receipts WHERE store_id=? AND equipment='kit' LIMIT 1").get(storeId);
@@ -275,6 +297,10 @@ function kiosk(req) {
   const token = cookieValue(req, 'ok_kiosk');
   const row = token && db.prepare('SELECT * FROM kiosks WHERE token_hash=? AND expires>?').get(hash(token), now());
   if (!row) throw new AppError(401, '주문 세션이 만료됐어요. 다시 시작해 주세요.', 'session_expired');
+  // A session cookie alone must not outlive the owner login or the device it was issued to.
+  if (row.device_id ? device(req)?.id !== row.device_id : hasAccount(row.store_id) && optionalMerchant(req)?.id !== row.store_id) {
+    throw new AppError(401, '매장 연결이 종료됐어요. 다시 로그인하거나 기기를 연결해 주세요.', 'session_expired');
+  }
   if (row.device_id && row.expires < now() + DEVICE_SESSION - DAY) {
     db.prepare('UPDATE kiosks SET expires=? WHERE token_hash=?').run(now() + DEVICE_SESSION, row.token_hash);
     if (req.response && !req.response.headersSent) setCookie(req.response, 'ok_kiosk', token, DEVICE_SESSION / 1000);
@@ -316,13 +342,12 @@ function reserveAI(req, row, kind) {
   limit(`ai-ip:${clientIp(req)}`, 80, 3600000);
   const date = day();
   const cost = budgets.unit[kind];
-  const scope = storeLimit(budgets, { storeId: row.store_id, hasAccount: hasAccount(row.store_id) });
+  const scope = aiScope(row.store_id);
   const prefix = scope.period === 'day' ? date : date.slice(0, 7);
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare('INSERT OR IGNORE INTO usage(day) VALUES (?)').run(date);
-    const limitPerDay = Math.max(1, Math.min(5000, Number(env.OPEN_KIOSK_DAILY_AI_LIMIT || 200)));
-    const result = db.prepare('UPDATE usage SET requests=requests+1 WHERE day=? AND requests<?').run(date, limitPerDay);
+    const result = db.prepare('UPDATE usage SET requests=requests+1 WHERE day=? AND requests<?').run(date, budgets.dailyCalls);
     if (!result.changes) throw new AppError(429, '오늘의 AI 체험 한도에 도달했어요. 화면 주문을 이용해 주세요.', 'daily_limit');
     const globalToday = db.prepare('SELECT COALESCE(SUM(micro_usd),0) AS n FROM ai_spend WHERE day=?').get(date).n;
     const storeSpent = db.prepare("SELECT COALESCE(SUM(micro_usd),0) AS n FROM ai_spend WHERE store_id=? AND day LIKE ? || '%'").get(row.store_id, prefix).n;
@@ -362,11 +387,15 @@ function kitchenOrders(storeId) {
 function dailySettlement(storeId) {
   const today = businessDay();
   const row = db.prepare(`SELECT
-      COALESCE(SUM(status!='cancelled'),0) AS ordered, COALESCE(SUM(CASE WHEN status!='cancelled' THEN total END),0) AS ordered_total,
-      COALESCE(SUM(paid_at IS NOT NULL AND status!='cancelled'),0) AS paid, COALESCE(SUM(CASE WHEN paid_at IS NOT NULL AND status!='cancelled' THEN total END),0) AS paid_total,
-      COALESCE(SUM(paid_at IS NULL AND status!='cancelled'),0) AS unpaid, COALESCE(SUM(CASE WHEN paid_at IS NULL AND status!='cancelled' THEN total END),0) AS unpaid_total,
-      COALESCE(SUM(status='expired'),0) AS expired, COALESCE(SUM(status='cancelled'),0) AS cancelled
-    FROM orders WHERE store_id=? AND business_day=?`).get(storeId, today);
+      COUNT(*) FILTER (WHERE valid) AS ordered, COALESCE(SUM(total) FILTER (WHERE valid),0) AS ordered_total,
+      COUNT(*) FILTER (WHERE valid AND paid_at IS NOT NULL) AS paid, COALESCE(SUM(total) FILTER (WHERE valid AND paid_at IS NOT NULL),0) AS paid_total,
+      COUNT(*) FILTER (WHERE valid AND paid_at IS NULL) AS unpaid, COALESCE(SUM(total) FILTER (WHERE valid AND paid_at IS NULL),0) AS unpaid_total,
+      COALESCE(SUM(total) FILTER (WHERE valid AND simulated),0) AS simulated_total,
+      COALESCE(SUM(total) FILTER (WHERE status='cancelled' AND paid_at IS NOT NULL AND NOT simulated),0) AS cancelled_paid_total,
+      COUNT(*) FILTER (WHERE status='expired') AS expired, COUNT(*) FILTER (WHERE status='cancelled') AS cancelled
+    FROM (SELECT status, total, paid_at, status NOT IN ('cancelled','expired') AS valid,
+                 COALESCE(payment_method='pos' AND pos_order_id LIKE 'mock-%',0) AS simulated
+          FROM orders WHERE store_id=? AND business_day=?)`).get(storeId, today);
   return { business_day: today, ...row };
 }
 
@@ -382,8 +411,15 @@ function boardData(storeId) {
 function applyPosEvent(storeId, webhookId, event) {
   db.exec('BEGIN IMMEDIATE');
   try {
-    const seen = db.prepare('SELECT result FROM pos_events WHERE id=?').get(webhookId);
-    if (seen) { db.exec('COMMIT'); return { duplicate: true, result: seen.result }; }
+    const eventHash = hash(JSON.stringify(event));
+    const seen = db.prepare('SELECT order_id,type,event_hash,result FROM pos_events WHERE id=?').get(webhookId);
+    if (seen) {
+      const sameEvent = seen.event_hash ? seen.event_hash === eventHash
+        : seen.type === event.eventType && (!seen.order_id || seen.order_id === event.orderKey);
+      if (!sameEvent) throw new AppError(409, '같은 POS 이벤트 번호에 다른 주문 정보가 들어왔어요.', 'pos_event_conflict');
+      db.exec('COMMIT');
+      return { duplicate: true, result: seen.result };
+    }
     const order = db.prepare('SELECT * FROM orders WHERE pos_order_id=? AND id=?').get(event.orderId, event.orderKey);
     const owner = order?.store_id ?? storeId;
     const outcome = order && (!storeId || order.store_id === storeId) ? transition(order, event) : { action: 'ignored', reason: 'unknown_order' };
@@ -394,7 +430,7 @@ function applyPosEvent(storeId, webhookId, event) {
       db.prepare("UPDATE orders SET status='cancelled', status_at=? WHERE id=?").run(now(), order.id);
     }
     const result = outcome.action === 'ignored' ? `ignored:${outcome.reason}` : outcome.action;
-    db.prepare('INSERT INTO pos_events(id,store_id,order_id,type,result,received) VALUES (?,?,?,?,?,?)').run(webhookId, owner || 'unknown', order?.id ?? null, event.eventType, result, now());
+    db.prepare('INSERT INTO pos_events(id,store_id,order_id,type,result,received,event_hash) VALUES (?,?,?,?,?,?,?)').run(webhookId, owner || 'unknown', order?.id ?? null, event.eventType, result, now(), eventHash);
     db.exec('COMMIT');
     if (outcome.action !== 'ignored') notify(order.store_id);
     return { duplicate: false, result };
@@ -402,16 +438,20 @@ function applyPosEvent(storeId, webhookId, event) {
 }
 
 function storeAnalytics(store, period) {
+  expireUnpaid(store.id);
   const at = now();
   const { previousStart, end } = analyticsRange(period, at);
   const orders = db.prepare(`
-    SELECT id,lines,total,created FROM orders WHERE store_id=? AND created>=? AND created<? AND status NOT IN ('cancelled','expired') ORDER BY created,id
+    SELECT id,lines,total,created,paid_at, (payment_method='pos' AND pos_order_id LIKE 'mock-%') AS simulated
+    FROM orders WHERE store_id=? AND created>=? AND created<? AND status NOT IN ('cancelled','expired') ORDER BY created,id
   `).all(store.id, previousStart, end).map(parseOrder);
   const recommendations = db.prepare(`
-    SELECT products,store_pick,budget,shown_at,added_at,order_id FROM recommendation_events
-    WHERE store_id=? AND shown_at>=? AND shown_at<? ORDER BY shown_at,id
+    SELECT r.products,r.store_pick,r.budget,r.shown_at,r.added_at,o.id AS order_id,o.paid_at
+    FROM recommendation_events r
+    LEFT JOIN orders o ON o.id=r.order_id AND o.store_id=r.store_id AND o.status NOT IN ('cancelled','expired')
+    WHERE r.store_id=? AND r.shown_at>=? AND r.shown_at<? ORDER BY r.shown_at,r.id
   `).all(store.id, previousStart, end);
-  return aggregateMerchantAnalytics({ period, at, coverageStart: store.created, orders, recommendations });
+  return aggregateMerchantAnalytics({ period, at, coverageStart: store.created, orders, recommendations, includePayments: true });
 }
 
 function storedReport(storeId, period, fingerprint) {
@@ -462,15 +502,14 @@ async function handle(req, res) {
         let database = 'ok'; let aiBudget = 'ok';
         try {
           db.prepare('SELECT 1 FROM stores WHERE id=?').get('demo');
-          const spent = db.prepare('SELECT COALESCE(SUM(micro_usd),0) AS n FROM ai_spend WHERE day=?').get(day()).n;
-          if (spent >= budgets.globalDaily) aiBudget = 'exhausted';
+          aiBudget = dailyAIStatus();
         } catch { database = 'error'; }
         return json(res, database === 'ok' ? 200 : 503, {
           ok: database === 'ok', demo: true, version: appVersion, commit: appCommit,
           uptime_s: Math.round((now() - startedAt) / 1000), database, ai_configured: !!key, ai_budget: aiBudget,
         });
       }
-      if (method === 'GET' && path === '/api/config') return json(res, 200, { plans, presets, equipmentOptions, ai_available: !!key });
+      if (method === 'GET' && path === '/api/config') return json(res, 200, { plans: publicPlans, presets, equipmentOptions, ai_available: !!key });
       if (method === 'POST' && path === '/api/pilot-requests') {
         limit(`pilot:${clientIp(req)}`, 5, 3600000);
         limit('pilot:all', 200, 86400000);
@@ -661,8 +700,14 @@ async function handle(req, res) {
           return json(res, 200, { ...preview, example, examples: reportExampleOptions });
         }
         const analytics = storeAnalytics(store, period);
-        const report = storedReport(store.id, period, reportFingerprint(analytics));
-        return json(res, 200, { analytics, report, examples: reportExampleOptions, can_generate: !!key });
+        const saved = storedReport(store.id, period, reportFingerprint(analytics));
+        const hasData = analytics.totals.orders > 0 || analytics.funnel.shown > 0;
+        const report = saved ?? (period === 'month' && hasData
+          ? { ...buildMonthlyReport(analytics), source: 'summary' } : null);
+        const budget = aiBudgetStatus(store.id, budgets.unit.report);
+        const canGenerate = !!key && budget.daily_status === 'ok' && !budget.store_exhausted;
+        return json(res, 200, { analytics, report, examples: reportExampleOptions, can_generate: canGenerate,
+          unavailable_reason: canGenerate ? null : !key ? 'AI 작성 기능이 꺼져 있어요.' : 'AI 사용 한도에 도달했어요. 주문 내역과 통계는 계속 볼 수 있어요.' });
       }
       if (method === 'POST' && path === '/api/merchant/analytics/report') {
         const store = merchant(req); const { period } = await readBody(req);
@@ -733,7 +778,7 @@ async function handle(req, res) {
       }
       if (method === 'POST' && path === '/api/merchant/order/payment') {
         const { store } = staff(req); const body = await readBody(req);
-        if (!PAYMENT_METHODS[body.method]) throw new AppError(400, '결제 수단을 골라 주세요.');
+        if (typeof body.method !== 'string' || !Object.hasOwn(PAYMENT_METHODS, body.method)) throw new AppError(400, '결제 수단을 골라 주세요.');
         const ref = body.ref === undefined || body.ref === null ? '' : String(body.ref).trim();
         if (ref && !/^\d{4}$/.test(ref)) throw new AppError(400, '승인번호는 뒤 4자리 숫자만 입력해 주세요.');
         const order = db.prepare('SELECT * FROM orders WHERE id=? AND store_id=?').get(body.id || '', store.id);
@@ -751,10 +796,13 @@ async function handle(req, res) {
         const { store } = staff(req); const body = await readBody(req);
         const order = db.prepare('SELECT * FROM orders WHERE id=? AND store_id=?').get(body.id || '', store.id);
         if (!order) throw new AppError(404, '주문을 찾지 못했어요.');
+        if (body.expected_paid === false && order.paid_at) {
+          throw new AppError(409, '다른 기기에서 결제를 확인했어요. 주문을 다시 열고 환불 여부를 확인해 주세요.', 'payment_changed');
+        }
         if (!['awaiting_payment', 'expired', 'received'].includes(order.status)) throw new AppError(409, '조리를 시작한 주문은 취소할 수 없어요.', 'order_in_progress');
         db.prepare("UPDATE orders SET status='cancelled', status_at=? WHERE id=? AND store_id=?").run(now(), order.id, store.id);
         notify(store.id);
-        return json(res, 200, { ok: true, refund_needed: !!order.paid_at });
+        return json(res, 200, { ok: true, refund_needed: !!order.paid_at && !(order.payment_method === 'pos' && order.pos_order_id?.startsWith('mock-')) });
       }
       if (method === 'PATCH' && path === '/api/merchant/settings') {
         const store = merchant(req); const body = await readBody(req);
@@ -830,7 +878,7 @@ async function handle(req, res) {
         if (deviceId) db.prepare('UPDATE devices SET last_seen=? WHERE id=?').run(now(), deviceId);
         const current = cookieValue(req, 'ok_kiosk');
         const found = current && db.prepare('SELECT * FROM kiosks WHERE token_hash=? AND store_id=? AND expires>?').get(hash(current), storeId, now());
-        if (found) {
+        if (found && found.device_id === deviceId) {
           if (found.device_id) { db.prepare('UPDATE kiosks SET expires=? WHERE token_hash=?').run(now() + DEVICE_SESSION, found.token_hash); setCookie(res, 'ok_kiosk', current, DEVICE_SESSION / 1000); }
           return json(res, 200, state(found));
         }
@@ -903,16 +951,21 @@ async function handle(req, res) {
         const bytes = await readBody(req, 4 * 1024 * 1024, true);
         if (bytes.length < 100) throw new AppError(400, '녹음이 너무 짧아요. 다시 녹음해 주세요.');
         reserveAI(req, row, 'transcribe');
-        const text = await transcribe({ key, model: audioModel, bytes, type: req.headers['content-type'] || '', language: req.headers['x-kiosk-language'] });
+        const text = await transcribe({
+          key, model: audioModel, bytes, type: req.headers['content-type'] || '',
+          language: req.headers['x-kiosk-language'], products: productsFor(row.store_id),
+        });
         return json(res, 200, { text, source: 'openai' });
       }
       if (method === 'POST' && path === '/api/kiosk/confirm') {
         const row = kiosk(req); const body = await readBody(req);
         if (!Number.isInteger(body.revision)) throw new AppError(400, '주문 내용을 다시 확인해 주세요.');
-        const previous = db.prepare('SELECT id,number,total,status,paid_at FROM orders WHERE kiosk_hash=? AND revision=?').get(row.token_hash, body.revision);
+        expireUnpaid(row.store_id);
+        const previous = db.prepare('SELECT id,number,total,status FROM orders WHERE kiosk_hash=? AND revision=?').get(row.token_hash, body.revision);
         if (previous) {
-          const { paid_at, ...order } = previous;
-          return json(res, 200, { order: { ...order, payment: previous.status === 'awaiting_payment' || (previous.status === 'expired' && !paid_at) ? 'counter' : 'after' }, duplicate: true });
+          if (previous.status === 'cancelled') throw new AppError(409, '취소된 주문이에요. 새로 주문해 주세요.', 'order_cancelled');
+          if (previous.status === 'expired') throw new AppError(409, '결제 대기 시간이 지났어요. 카운터에서 주문번호를 확인해 주세요.', 'payment_expired');
+          return json(res, 200, { order: { ...previous, payment: previous.status === 'awaiting_payment' ? 'counter' : 'after' }, duplicate: true });
         }
         checkRevision(row, body.revision);
         const s = state(row);
@@ -933,6 +986,8 @@ async function handle(req, res) {
           closeRecommendations(db, row, JSON.parse(row.cart), order.id);
           updateCart(row, [], body.revision); db.exec('COMMIT');
         } catch (e) { db.exec('ROLLBACK'); throw e; }
+        // A paired device serves successive customers with the same session cookie.
+        if (row.device_id) buckets.delete(`ai-session:${row.token_hash}`);
         notify(row.store_id);
         return json(res, 201, { order, payment_window_minutes: PAYMENT_WINDOW / 60000, demo: true, charged: false });
       }

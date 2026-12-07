@@ -161,9 +161,17 @@ test('demonstration POS channel: orders wait in the POS, a payment webhook sends
     assert.equal(first.status, 200); assert.equal(first.data.result, 'paid'); assert.equal(first.data.duplicate, false);
     const replay = await webhook(event, { id: 'wh_replay_0001' });
     assert.equal(replay.data.duplicate, true); assert.equal(replay.data.result, 'paid');
+    const conflict = await webhook(mockEvent(row, 'cancelled'), { id: 'wh_replay_0001' });
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.data.code, 'pos_event_conflict');
+    const amountConflict = await webhook({ ...event, data: { ...event.data, amount: 0 } }, { id: 'wh_replay_0001' });
+    assert.equal(amountConflict.status, 409);
     const board = (await owner('/api/kitchen/board')).data;
     assert.equal(board.orders.find((o) => o.id === order.id).status, 'received');
     assert.ok(board.settlement.paid >= 2);
+    assert.equal(board.settlement.simulated_total, board.settlement.paid_total);
+    const { payments } = (await owner('/api/merchant/analytics?period=month')).data.analytics;
+    assert.equal(payments.simulated_amount, board.settlement.paid_total);
     // Browser-only checks do not apply to the webhook, but a cookie alone never authenticates it.
     const noSignature = await fetch(base + '/api/payments/pos-mock/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Open-Kiosk': '1', Origin: base, Cookie: `ok_merchant=${owner.cookies.get('ok_merchant')}` }, body: JSON.stringify(event) });
     assert.equal(noSignature.status, 401);

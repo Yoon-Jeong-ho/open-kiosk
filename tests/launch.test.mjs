@@ -110,3 +110,15 @@ test('seeds a showcase store whose dashboard has weeks of orders, and refuses re
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /Refusing/);
 });
+
+test('health reflects the shared request ceiling even when the daily dollar budget remains', async () => {
+  const db = new DatabaseSync(join(tempDir, 'open-kiosk.sqlite'));
+  const today = new Date().toISOString().slice(0, 10);
+  db.prepare('INSERT INTO usage(day,requests) VALUES (?,5000) ON CONFLICT(day) DO UPDATE SET requests=5000').run(today);
+  try {
+    assert.equal((await client()('/api/health')).data.ai_budget, 'exhausted');
+  } finally {
+    db.prepare('DELETE FROM usage WHERE day=?').run(today);
+    db.close();
+  }
+});

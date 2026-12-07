@@ -310,7 +310,9 @@ test('merchant analytics attributes a recommendation only when all of its added 
   const merged = await change(add.data.revision, [coffee]);
   const cup = merged.data.cart.find((line) => line.product_id === 'americano');
   const split = await change(merged.data.revision, [{ type: 'split_temperature', line_id: cup.id, quantity: 1, temperature: 'hot' }]);
-  assert.equal((await confirm(split.data)).status, 201);
+  const attributed = await confirm(split.data);
+  assert.equal(attributed.status, 201);
+  const id = attributed.data.order.id;
   assert.equal((await confirm(split.data)).status, 200);
 
   const second = event();
@@ -323,6 +325,40 @@ test('merchant analytics attributes a recommendation only when all of its added 
   assert.deepEqual(live.totals, { orders: 2, amount: 22500, average: 11250 });
   assert.equal(live.combos[0].name, '아메리카노 + 에그 토스트');
   assert.equal((await other('/api/merchant/analytics')).data.analytics.funnel.shown, 0);
+  assert.equal(live.payments.amount, 0);
+  const db = new DatabaseSync(join(tempDir, 'open-kiosk.sqlite'));
+  db.prepare('UPDATE orders SET created=created-? WHERE id=?').run(16 * 60000, id);
+  db.prepare('UPDATE stores SET created=created-? WHERE id=?').run(17 * 60000, a.store_id);
+  db.close();
+  const expired = (await report()).data.analytics;
+  assert.deepEqual(expired.funnel, { shown: 2, added: 2, confirmed: 0 });
+  assert.equal(expired.totals.amount, 9500);
+  assert.equal((await confirm(split.data)).data.code, 'payment_expired');
+  await owner('/api/merchant/order/payment', 'POST', { id, method: 'cash' });
+  const restored = (await report()).data.analytics;
+  assert.equal(restored.funnel.confirmed, 1);
+  assert.equal(restored.payments.recommendations, 1);
+  assert.equal(restored.payments.amount, 13000);
+  assert.match(buildMonthlyReport(restored).summary, /13,000원/);
+  const stale = await owner('/api/merchant/order/cancel', 'POST', { id, expected_paid: false });
+  assert.equal(stale.data.code, 'payment_changed');
+  assert.equal((await owner('/api/merchant/order/cancel', 'POST', { id, expected_paid: true })).data.refund_needed, true);
+  for (const period of ['week', 'month']) {
+    const { analytics } = (await owner('/api/merchant/analytics?period=' + period)).data;
+    assert.deepEqual(analytics.funnel, { shown: 2, added: 2, confirmed: 0 });
+    assert.equal(analytics.combos[0].confirmed, 0);
+    assert.equal(analytics.payments.recommendations, 0);
+    assert.equal(analytics.payments.amount, 0);
+    assert.equal(analytics.totals.amount, 9500);
+  }
+  assert.equal((await owner('/api/merchant/dashboard')).data.settlement.cancelled_paid_total, 13000);
+  assert.equal((await confirm(split.data)).data.code, 'order_cancelled');
+  const monthly = (await owner('/api/merchant/analytics?period=month')).data;
+  assert.equal(monthly.can_generate, false);
+  assert.equal(monthly.report.source, 'summary');
+  assert.match(monthly.report.summary, /9,500원/);
+  assert.match(monthly.report.summary, /결제를 확인한 주문은 0건/);
+  assert.equal(monthly.report.plan.length, 2);
   assert.equal((await owner('/api/merchant/analytics/report', 'POST', { period: 'week' })).data.code, 'ai_not_configured');
 });
 test('three report examples have reproducible counts and do not change store analytics', async () => {

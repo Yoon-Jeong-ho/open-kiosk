@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
-import { budgetConfig, storeLimit, checkBudget } from '../src/ai-budget.mjs';
+import { budgetConfig, storeLimit, checkBudget, budgetEstimate, referenceOrderCost } from '../src/ai-budget.mjs';
 import { hashPassword, verifyPassword, checkCredentials } from '../src/passwords.mjs';
 import { textOptions } from '../src/ai.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -25,7 +25,7 @@ const register = (call, email, extra = {}) => call('/api/auth/register', 'POST',
 
 before(async () => {
   tempDir = await mkdtemp(join(tmpdir(), 'open-kiosk-accounts-'));
-  child = spawn(process.execPath, ['src/server.mjs'], { env: { ...process.env, PORT: String(port), OPEN_KIOSK_AI_DISABLED: '1', OPEN_KIOSK_HOST: '127.0.0.1', OPEN_KIOSK_DATA_DIR: tempDir, OPEN_KIOSK_TRUST_PROXY: '1' }, stdio: ['ignore', 'ignore', 'ignore'] });
+  child = spawn(process.execPath, ['src/server.mjs'], { env: { ...process.env, PORT: String(port), OPEN_KIOSK_AI_DISABLED: '1', OPEN_KIOSK_HOST: '127.0.0.1', OPEN_KIOSK_DATA_DIR: tempDir, OPEN_KIOSK_TRUST_PROXY: '1', OPEN_KIOSK_STORE_MONTHLY_USD: '10', OPEN_KIOSK_COST_TRANSCRIBE_USD: '0.002', OPEN_KIOSK_COST_INTERPRET_USD: '0.002', OPEN_KIOSK_COST_SPEECH_USD: '0.003' }, stdio: ['ignore', 'ignore', 'ignore'] });
   for (let i = 0; i < 80; i++) { try { if ((await fetch(base + '/api/health')).ok) return; } catch {} await new Promise((r) => setTimeout(r, 100)); }
   throw new Error('Test server did not start');
 });
@@ -162,4 +162,53 @@ test('a paired tablet in daily use gets its session cookie renewed', async () =>
   assert.match(state.headers.get('set-cookie') || '', /ok_kiosk=[a-f0-9]{64}; .*Max-Age=604800/);
   const again = await tablet('/api/kiosk/bootstrap', 'POST', {});
   assert.equal(again.status, 200); assert.match(again.headers.get('set-cookie') || '', /Max-Age=604800/);
+});
+
+test('owner-only kiosk sessions stop when the owner logs out', async () => {
+  const owner = client();
+  const { store_id } = (await register(owner, 'logout-kiosk@example.com')).data;
+  assert.equal((await owner('/api/kiosk/bootstrap', 'POST', { store: store_id })).status, 201);
+  assert.equal((await owner('/api/auth/logout', 'POST', {})).status, 200);
+  assert.equal((await owner('/api/kiosk/state')).status, 401);
+  assert.equal((await owner('/api/kiosk/help', 'POST', {})).status, 401);
+});
+
+test('plan estimates honor the operator ceiling, trial isolation and changes in call costs', () => {
+  const config = budgetConfig({ OPEN_KIOSK_STORE_MONTHLY_USD: '27' });
+  const owner = { storeId: 'abc', hasAccount: true, plan: 'plus' };
+  assert.equal(referenceOrderCost(config), 18000);
+  assert.equal(budgetEstimate(config, storeLimit(config, owner)), 1500);
+  assert.equal(budgetEstimate(config, storeLimit(config, { ...owner, plan: 'essential' })), 300);
+  assert.equal(budgetEstimate(config, storeLimit(config, { ...owner, hasAccount: false })), 27);
+  assert.equal(budgetEstimate(config, storeLimit(config, owner), 26999000), 0);
+  assert.equal(budgetEstimate(config, storeLimit(budgetConfig(), owner)), 555);
+  const costly = budgetConfig({ OPEN_KIOSK_COST_TRANSCRIBE_USD: '0.006' });
+  assert.equal(budgetEstimate(costly, storeLimit(costly, owner)), 333);
+  assert.equal(budgetConfig({ OPEN_KIOSK_DAILY_AI_LIMIT: '0' }).dailyCalls, 0);
+});
+
+test('the dashboard follows the saved plan and keeps spend when a plan changes', async () => {
+  const owner = client();
+  const { store_id } = (await register(owner, 'budget-plan@example.com')).data;
+  const choose = (plan) => owner('/api/subscription/demo', 'POST', {
+    plan, demo_acknowledged: true, idempotency_key: 'budget-test-' + plan,
+  });
+  const budget = async () => (await owner('/api/merchant/dashboard')).data.ai_budget;
+  const { plans } = (await owner('/api/config')).data;
+  assert.equal(plans.essential.estimatedVoiceOrders, 300);
+  assert.equal(plans.plus.estimatedVoiceOrders, 555);
+  assert.equal((await choose('essential')).status, 201);
+  assert.equal((await budget()).limit_usd, 5.4);
+  const db = new DatabaseSync(join(tempDir, 'open-kiosk.sqlite'));
+  db.prepare('INSERT INTO ai_spend(day,store_id,micro_usd,calls) VALUES (?,?,?,?)')
+    .run(new Date().toISOString().slice(0, 10), store_id, 18000, 8);
+  db.close();
+  assert.equal((await budget()).estimated_orders_left, 299);
+  assert.equal((await choose('plus')).status, 201);
+  const plus = await budget();
+  assert.equal(plus.spent_usd, 0.018);
+  assert.equal(plus.limit_usd, 10);
+  assert.equal(plus.estimated_orders_left, 554);
+  await owner('/api/subscription/cancel', 'POST', {});
+  assert.equal((await budget()).spent_usd, 0.018);
 });

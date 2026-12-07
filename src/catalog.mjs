@@ -1,6 +1,6 @@
 export const plans = {
-  essential: { id: 'essential', name: 'Essential', price: 29000, kitIntroDiscount: 14500, description: '작은 매장의 첫 접근성 주문' },
-  plus: { id: 'plus', name: 'Plus', price: 59000, kitIntroDiscount: 29500, description: '운영 흐름까지 한곳에서' },
+  essential: { id: 'essential', name: 'Essential', price: 29000, voiceOrders: 300, kitIntroDiscount: 14500, description: '작은 매장의 첫 접근성 주문' },
+  plus: { id: 'plus', name: 'Plus', price: 59000, voiceOrders: 1500, kitIntroDiscount: 29500, description: '운영 흐름까지 한곳에서' },
 };
 
 export const equipmentOptions = {

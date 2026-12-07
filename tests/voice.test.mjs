@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { transcribe } from '../src/ai.mjs';
 import { executeVoiceAudio } from '../public/js/voice-flow.js';
 
 test('audio recognition automatically applies one request without a keyboard send step', async () => {
@@ -24,4 +25,24 @@ test('leaving the voice screen during transcription does not submit a late order
   let submitted = false;
   const result = await executeVoiceAudio(new Blob(), { transcribe: async () => ({ text: '아메리카노 두 잔' }), execute: async () => { submitted = true; }, isActive: () => false });
   assert.equal(result, null); assert.equal(submitted, false);
+});
+
+test('transcription uses the selected language and available menu while allowing language switches', async (t) => {
+  const forms = [];
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    forms.push(body);
+    return Response.json({ text: 'One Americano' });
+  });
+  const input = {
+    key: 'test', model: 'gpt-transcribe', language: 'en', bytes: Buffer.alloc(512), type: 'audio/webm;codecs=opus',
+    products: [{ id: 'americano', available: true }, { id: 'toast', available: false }, { id: 'x', name: '<invalid>', available: true }],
+  };
+  assert.equal(await transcribe(input), 'One Americano');
+  assert.deepEqual(forms[0].getAll('languages[]'), ['en', 'ko', 'ja', 'zh']);
+  assert.equal(forms[0].has('language'), false);
+  assert.deepEqual(forms[0].getAll('keywords[]'), ['Americano']);
+  await transcribe({ ...input, model: 'gpt-4o-mini-transcribe' });
+  assert.equal(forms[1].has('languages[]'), false);
+  assert.equal(forms[1].has('keywords[]'), false);
+  assert.match(forms[1].get('prompt'), /Americano/);
 });

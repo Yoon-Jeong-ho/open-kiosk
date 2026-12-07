@@ -7,12 +7,12 @@ const reportTime = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', da
 const signed = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 
 function orderChart(timeline) {
-  if (!timeline.some((day) => day.orders)) return '<p class="report-empty">이 기간에 확정한 체험 주문이 없어요.</p>';
+  if (!timeline.some((day) => day.orders)) return '<p class="report-empty">이 기간에 확정한 주문이 없어요.</p>';
   const max = Math.max(...timeline.map((day) => day.amount));
   const spacing = timeline.length > 10 ? 5 : 1;
   return `<div class="report-chart">
     <p class="report-chart-scale">최고 일 주문액 <b>${won(max)}원</b></p>
-    <ol class="report-bars" aria-label="날짜별 체험 주문액">${timeline.map((day, index) => {
+    <ol class="report-bars" aria-label="날짜별 주문액">${timeline.map((day, index) => {
       const label = `${dateLabel(day.date)} · ${won(day.amount)}원 · 주문 ${day.orders}건${day.partial ? ' · 일부 시간 집계' : ''}`;
       return `<li title="${e(label)}">
         <span class="sr-only">${e(label)}</span>
@@ -23,8 +23,9 @@ function orderChart(timeline) {
   </div>`;
 }
 
-function funnelPanel(funnel, budgets) {
+function funnelPanel(funnel, budgets, payments) {
   const steps = [['안내', funnel.shown], ['담기', funnel.added], ['주문 포함', funnel.confirmed]];
+  if (payments) steps.push(['결제 확인', payments.recommendations]);
   return `<section class="report-panel">
     <h2>추천 흐름</h2>
     <p class="report-caption">추천 조합 카드 기준 · 안내 날짜로 집계</p>
@@ -51,8 +52,11 @@ function comboPanel(combos) {
   </section>`;
 }
 
-const reportByline = (report, example) => example ? '<span class="report-tag">미리 작성한 예시</span>'
-  : `<time datetime="${new Date(report.created).toISOString()}">${e(reportTime.format(report.created))} 생성</time>`;
+function reportByline(report, example) {
+  if (example) return '<span class="report-tag">미리 작성한 예시</span>';
+  if (report.source === 'summary') return '<span class="report-tag">주문 기록 자동 요약</span>';
+  return `<time datetime="${new Date(report.created).toISOString()}">${e(reportTime.format(report.created))} 생성</time>`;
+}
 
 function monthlyArticle(report, example) {
   const value = (n, unit) => n == null ? '—' : won(n) + unit;
@@ -100,33 +104,34 @@ function dashboardView(data) {
   const amount = (n) => n == null ? '—' : `${won(n)}원`;
   const stats = [
     ['확정 주문', `${won(a.totals.orders)}건`, a.previous && `${won(a.previous.orders)}건`],
-    ['체험 주문액', amount(a.totals.amount), a.previous && amount(a.previous.amount)],
+    ['주문액', amount(a.totals.amount), a.previous && amount(a.previous.amount)],
     ['평균 주문액', amount(a.totals.average), a.previous && amount(a.previous.average)],
     ['추천 주문 포함률', percentage(a.funnel.confirmed, a.funnel.shown), a.funnel.shown ? `안내 ${won(a.funnel.shown)}회 중 ${won(a.funnel.confirmed)}회` : '추천 안내 기록 없음', true],
   ];
   return `
-    <p class="report-period">${example ? '<span class="report-tag">가상 데이터</span>' : '<span class="report-tag">내 매장 체험 기록</span>'}
+    <p class="report-period">${example ? '<span class="report-tag">가상 데이터</span>' : '<span class="report-tag">내 매장 기록</span>'}
       ${e(a.range.from)} ~ ${e(a.range.to)} · 한국시간
       ${a.range.coverage > a.range.from ? `<small>${e(a.range.coverage)}부터 기록이 있어요.</small>` : ''}
     </p>
     <div class="report-kpis">${stats.map(([label, value, context, raw]) => `<div>
       <span>${e(label)}</span><strong>${e(value)}</strong><small>${context ? e(raw ? context : '직전 기간 ' + context) : '직전 기간 기록 없음'}</small>
     </div>`).join('')}</div>
+    ${a.payments ? `<p class="report-caption">주문일 기준 · 결제 확인 <b>${won(a.payments.orders)}건 ${amount(a.payments.amount)}</b>${a.payments.simulated_amount ? ` (POS 시연 ${amount(a.payments.simulated_amount)} 포함)` : ''} · 미결제 ${won(a.totals.orders - a.payments.orders)}건 ${amount(a.totals.amount - a.payments.amount)} · 취소·만료 제외</p>` : ''}
     <div class="report-grid">
       <section class="report-panel">
         <h2>일별 주문액</h2>
         ${orderChart(a.timeline)}
         ${!example && a.totals.orders ? '<p class="report-caption">오늘은 조회 시점까지 집계했어요.</p>' : ''}
       </section>
-      ${funnelPanel(a.funnel, a.budgets)}
+      ${funnelPanel(a.funnel, a.budgets, a.payments)}
     </div>
     <section class="report-panel report-writing">
       <div class="report-panel-heading">
-        <h2>${a.period === 'month' ? example ? '월간 보고서 예시' : 'AI 월간 운영 보고서' : example ? '보고서 예시' : 'AI 운영 보고서'}</h2>
-        ${example ? '' : `<button type="button" class="btn btn-dark btn-sm" id="report-generate" ${!can_generate || !(a.totals.orders || a.funnel.shown) ? 'disabled' : ''}>AI 보고서 생성</button>`}
+        <h2>${a.period === 'month' ? example ? '월간 보고서 예시' : '월간 운영 보고서' : example ? '보고서 예시' : 'AI 운영 보고서'}</h2>
+        ${example ? '' : `<button type="button" class="btn btn-dark btn-sm" id="report-generate" ${!can_generate || !(a.totals.orders || a.funnel.shown) ? 'disabled' : ''}>${report?.source === 'summary' ? 'AI로 실행 계획 작성' : 'AI 보고서 생성'}</button>`}
       </div>
-      ${!example && !can_generate ? '<p class="report-caption">AI 보고서 생성 연결을 사용할 수 없어요.</p>' : ''}
-      <div id="report-article">${report ? reportArticle(report, example) : `<p class="report-empty">${a.totals.orders || a.funnel.shown ? '이 기간에 아직 생성한 보고서가 없어요.' : '체험 기록이 생기면 이 기간의 AI 보고서를 생성할 수 있어요.'}</p>`}</div>
+      ${!example && !can_generate ? `<p class="report-caption">${e(data.unavailable_reason)}</p>` : ''}
+      <div id="report-article">${report ? reportArticle(report, example) : `<p class="report-empty">${a.totals.orders || a.funnel.shown ? '이 기간에 아직 생성한 보고서가 없어요.' : '주문이나 추천 기록이 생기면 이 기간의 AI 보고서를 생성할 수 있어요.'}</p>`}</div>
       <p class="report-generation-status" id="report-generation-status" role="status"></p>
     </section>
     ${comboPanel(a.combos)}
@@ -156,7 +161,7 @@ export function bindReports(container, kioskPath) {
         <button type="button" data-report-period="week" aria-pressed="false">주간 · 최근 7일</button>
         <button type="button" data-report-period="month" aria-pressed="false">월간 · 최근 30일</button>
       </div>
-      <label>데이터 보기 <select id="report-source"><option value="">내 매장 체험 기록</option></select></label>
+      <label>데이터 보기 <select id="report-source"><option value="">내 매장 기록</option></select></label>
       <button type="button" class="btn btn-outline btn-sm" id="report-refresh">${icon('refresh')} 집계 새로고침</button>
     </div>
     <p id="report-load-status" class="report-load-status" role="status"></p>
@@ -175,7 +180,7 @@ export function bindReports(container, kioskPath) {
     try {
       const data = await api(apiPath(), { signal: controller.signal });
       if (revision !== request || controller.signal.aborted) return;
-      source.innerHTML = `<option value="">내 매장 체험 기록</option><optgroup label="가상 보고서 예시">${data.examples.map((opt) => `<option value="${e(opt.id)}">${e(opt.label)}</option>`).join('')}</optgroup>`;
+      source.innerHTML = `<option value="">내 매장 기록</option><optgroup label="가상 보고서 예시">${data.examples.map((opt) => `<option value="${e(opt.id)}">${e(opt.label)}</option>`).join('')}</optgroup>`;
       source.value = example;
       overview = data;
       result.innerHTML = dashboardView(overview);

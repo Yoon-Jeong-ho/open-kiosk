@@ -62,6 +62,8 @@ test('counter payment, post-payment stores, expiry, cancellation, daily numbers 
     assert.equal((await owner('/api/merchant/order', 'PATCH', { id, status: 'preparing' })).status, 409);
     assert.equal((await owner('/api/merchant/order', 'PATCH', { id, status: 'received' })).status, 409);
     assert.equal((await pay(id, 'bitcoin')).status, 400);
+    assert.equal((await pay(id, '__proto__')).status, 400);
+    assert.equal((await pay(id, ['card'])).status, 400);
     assert.equal((await pay(id, 'card', '12a4')).status, 400);
     const paid = await pay(id, 'card', '1234'); assert.equal(paid.status, 200); assert.equal(paid.data.status, 'received');
     assert.equal((await pay(id, 'cash')).status, 409);
@@ -77,6 +79,10 @@ test('counter payment, post-payment stores, expiry, cancellation, daily numbers 
     db.prepare('UPDATE orders SET created=created-? WHERE id IN (?,?)').run(16 * 60000, late, abandoned); db.close();
     const before = await dashboard();
     assert.equal(before.orders.find((o) => o.id === late).status, 'expired');
+    assert.equal(before.settlement.expired, 2);
+    assert.equal(before.settlement.unpaid, 0);
+    assert.equal(before.settlement.ordered, 1);
+    assert.equal(before.settlement.ordered_total, before.settlement.paid_total);
     assert.equal((await pay(late, 'easy')).data.status, 'received');
     const cancelled = await owner('/api/merchant/order/cancel', 'POST', { id: abandoned });
     assert.equal(cancelled.status, 200); assert.equal(cancelled.data.refund_needed, false);
