@@ -338,16 +338,18 @@ export async function kioskPage(main) {
     if (control?.type === 'repeat') { speak(lastReply, true); return; }
     if (control?.type === 'menu') { status(state.products.filter((p) => p.available && (category === 'all' || p.category === category)).map((p) => `${name(p)} ${money(p.price)}`).join('. ') + '. ' + t('menuReadHint')); return; }
     if (control?.type === 'cart') { status(orderDescription(state)); return; }
+    const display = parsePresentationCommand(text, prefs);
     const open = $('dialog[open]');
     if (open) {
       const command = dialogCommand(text), actions = dialogActions.get(open);
       if (command?.type === 'cancel') { open.close(); status(t('back')); return; }
       if (dispatchDialogCommand(text, actions)) return;
+      // Resizing must not discard pending options or dismiss the final order review.
+      if (display && !display.language) { applyUI(display); return; }
       if (actions) open.close();
       else return;
     }
     if (checkoutCommand(text)) { setBusy(false); reviewOrder(); return; }
-    const display = parsePresentationCommand(text, prefs);
     if (display) { applyUI(display); return; }
     const navigation = parseMenuNavigation(text);
     if (navigation) { navigateMenu(navigation); return; }

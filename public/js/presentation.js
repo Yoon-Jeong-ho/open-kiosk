@@ -31,6 +31,17 @@ export function applyPresentation(current, change) {
   return next;
 }
 
+// Match the whole complaint so "컵이 작아요" or a mixed order never becomes a zoom command.
+function readabilityComplaint(text) {
+  const phrase = text.replace(/[.!?。！？]+$/u, '').trim();
+  const compact = phrase.replace(/\s+/gu, '');
+  return /^(?:잘안보여요?|잘안보입니다)$/u.test(compact)
+    || /^(?:글씨|글자|텍스트|사진|그림|이미지|화면)(?:(?:랑|와|과|하고|,)(?:글씨|글자|텍스트|사진|그림|이미지))?(?:가|이|은|는|도)?(?:왜이리|왜이렇게|너무|좀|조금|정말|아주)?(?:작아(?:요)?|작네(?:요)?|작은데(?:요)?|(?:작아서)?(?:잘)?안보여(?:요)?)$/u.test(compact)
+    || /^(?:the |this )?(?:text|font|screen|images?|photos?|pictures?) (?:is|are) too small$/u.test(phrase)
+    || /^(?:文字|写真|画像|画面)(?:が|は)小さ(?:い|すぎる)(?:です)?$/u.test(compact)
+    || /^(?:文字|字体|图片|图像|屏幕)太小了?$/u.test(compact);
+}
+
 // Only handle unambiguous display-only requests locally. Mixed orders go to the model.
 export function parsePresentationCommand(input, current = defaultPreferences) {
   const text = String(input).trim().toLowerCase();
@@ -47,7 +58,8 @@ export function parsePresentationCommand(input, current = defaultPreferences) {
     ['zh', /중국어|中文|中国語|汉语|\bchinese\b/],
   ]) if (pattern.test(text)) { language = id; languageCount++; }
   if (languageCount > 1) return null;
-  const bigger = /크게|키워|확대|더\s*큰|bigger|larger|increase|zoom\s*in|大きく|拡大|放大|大一点|更大/.test(text);
+  const complaint = readabilityComplaint(text);
+  const bigger = complaint || /크게|키워|확대|더\s*큰|bigger|larger|increase|zoom\s*in|大きく|拡大|放大|大一点|更大/.test(text);
   const smaller = /작게|줄여|축소|더\s*작은|smaller|decrease|zoom\s*out|小さく|縮小|缩小|小一点|更小/.test(text);
   if (bigger && smaller) return null;
   const reset = /기본\s*(?:크기|으로)|원래대로|원래\s*크기|\breset\b|\bdefault\b|標準|元のサイズ|默认|恢复/.test(text);
@@ -60,13 +72,14 @@ export function parsePresentationCommand(input, current = defaultPreferences) {
   const both = !textTarget && !imageTarget;
   const maximum = bigger && /최대|아주|가장|largest|maximum|最大/.test(text);
   const minimum = smaller && /최소|가장|smallest|minimum|最小/.test(text);
-  const readable = bigger && textTarget && /작아|작네|너무\s*작|too\s*small|文字.*小さ|字.*太小/.test(text);
-  const readableImages = readable && imageTarget;
+  const readable = complaint || (bigger && textTarget && /작아|작네|너무\s*작|too\s*small|文字.*小さ|字.*太小/.test(text));
+  const readableText = readable && (textTarget || both);
+  const readableImages = readable && (imageTarget || both);
   return sanitizePresentation({
     language, reset,
-    text_delta: (textTarget || both) && !maximum && !minimum && !readable ? direction : 0,
+    text_delta: (textTarget || both) && !maximum && !minimum && !readableText ? direction : 0,
     image_delta: (imageTarget || both) && !maximum && !minimum && !readableImages ? direction : 0,
-    text_size: readable ? Math.max(normalizePreferences(current).textScale + .15, 1.4) : (textTarget || both) && (maximum || minimum) ? maximum ? 1.6 : .9 : null,
+    text_size: readableText ? Math.max(normalizePreferences(current).textScale + .15, 1.4) : (textTarget || both) && (maximum || minimum) ? maximum ? 1.6 : .9 : null,
     image_size: readableImages ? Math.max(normalizePreferences(current).imageScale + .15, 1.4) : (imageTarget || both) && (maximum || minimum) ? maximum ? 1.5 : .75 : null,
   });
 }
