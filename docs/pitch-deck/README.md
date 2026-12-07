@@ -12,6 +12,7 @@
 | --- | --- |
 | [PDF 바로 보기](files/Open-Kiosk-IR.pdf) | 설치 없이 슬라이드 20장을 봅니다. |
 | [PowerPoint 내려받기](https://github.com/Yoon-Jeong-ho/open-kiosk/raw/refs/heads/main/docs/pitch-deck/files/Open-Kiosk-IR.pptx) | 슬라이드를 편집하고 페이지별 발표자 노트와 출처를 확인합니다. |
+| [예상 질의응답 24개](QNA.md) | 심사위원·투자자가 물을 만한 질문과 30초 답변, 발표 직전에 볼 한 줄 요약 카드입니다. |
 | [두 사람의 대본 읽기](speaker-notes.md) | GitHub에서 페이지별 멘트와 발표 시간, 계산 근거를 봅니다. |
 | [영상이 들어 있는 대본 내려받기](https://github.com/Yoon-Jeong-ho/open-kiosk/raw/refs/heads/main/docs/pitch-deck/files/Open-Kiosk-speaker-notes.html) | HTML 파일을 저장한 뒤 브라우저로 엽니다. 2쪽에서 합성 음성 시연을 재생할 수 있습니다. 슬라이드와 영상은 오프라인에서도 열립니다. |
 | [시연 영상 MP4](../../public/media/voice-order-demo.mp4) · [한국어 자막 VTT](../../public/media/voice-order-demo.vtt) | 글자와 사진을 키운 뒤 주문을 고치고 옵션을 더하는 과정을 보여 줍니다. |
