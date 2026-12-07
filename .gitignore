@@ -33,3 +33,14 @@ recordings/
 work/
 *.log
 .DS_Store
+
+# Browser login state, test captures and private research
+.blind-test/
+owner.json
+kiosk-*.json
+kitchen-*.json
+matrix.json
+shots/
+scripts/blind-test/*.json
+scripts/blind-test/*.jsonl
+.private/

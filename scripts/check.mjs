@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 const files = [];
-for (const dir of ['src', 'public/js', 'scripts', 'tests']) for (const f of await readdir(dir)) if (/\.(mjs|js)$/.test(f)) files.push(`${dir}/${f}`);
+for (const dir of ['src', 'public/js', 'scripts', 'scripts/blind-test', 'tests']) for (const f of await readdir(dir)) if (/\.(mjs|js)$/.test(f)) files.push(`${dir}/${f}`);
 for (const file of files) {
   const result = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
   if (result.status) { process.stderr.write(result.stderr); process.exit(result.status); }

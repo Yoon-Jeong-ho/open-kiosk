@@ -1,3 +1,4 @@
+import { statePath } from './state.mjs';
 // Environment matrix: load each screen under each device/accessibility/network condition and record objective problems.
 import { chromium } from 'playwright';
 import { writeFileSync } from 'node:fs';
@@ -48,7 +49,7 @@ const results = [];
 for (const env of envs) for (const p of pages) {
   const ctx = await browser.newContext({ viewport: env.viewport, deviceScaleFactor: env.dsf || 1, hasTouch: !!env.touch, isMobile: !!env.touch,
     locale: env.locale || 'ko-KR', forcedColors: env.forcedColors || 'none', colorScheme: env.colorScheme || 'light', reducedMotion: env.reducedMotion || 'no-preference',
-    storageState: p.state || undefined });
+    storageState: statePath(p.state) });
   const page = await ctx.newPage(); const errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text().slice(0, 160)));
   page.on('pageerror', (e) => errors.push(String(e).slice(0, 160)));

@@ -69,7 +69,7 @@
 - [문제·고객·사업 가설과 검증 항목](docs/PROJECT_BRIEF.md)
 - [국내외 제품과 도입 모델 조사](docs/PROJECT_BRIEF.md#9-국내-도입-모델과-제품-비교)
 - [AI 개발 후보와 특허 공개문헌](docs/PROJECT_BRIEF.md#10-ai-개발과-특허-검토)
-- [특허 출원 기한과 대상 기능](docs/PATENT_DEADLINES.md)
+- [특허 검토와 공개 이력](docs/PATENT_DEADLINES.md)
 - [1차 발표 구성과 시연 흐름](docs/FIRST_PRESENTATION.md)
 - [실제 구현 구조와 기술적 차별점](docs/ARCHITECTURE.md)
 - [서비스 사이트 조사와 디자인 결정](docs/DESIGN_RESEARCH.md)

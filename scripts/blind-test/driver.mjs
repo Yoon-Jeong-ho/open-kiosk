@@ -1,6 +1,7 @@
 // Persistent browser driver for blind testers. Usage: node driver.mjs <persona.json> <port>
 import { chromium } from 'playwright';
 import http from 'node:http';
+import { statePath } from './state.mjs';
 import { readFileSync, appendFileSync } from 'node:fs';
 const cfg = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const port = Number(process.argv[3]);
@@ -11,7 +12,7 @@ const context = await browser.newContext({
   viewport: cfg.viewport, deviceScaleFactor: cfg.dsf || 1, hasTouch: !!cfg.touch, isMobile: !!cfg.mobile,
   locale: cfg.locale || 'ko-KR', timezoneId: 'Asia/Seoul', forcedColors: cfg.forcedColors || 'none',
   reducedMotion: cfg.reducedMotion || 'no-preference', colorScheme: cfg.colorScheme || 'light',
-  storageState: cfg.storageState, permissions: cfg.micAllowed ? ['microphone'] : [],
+  storageState: statePath(cfg.storageState), permissions: cfg.micAllowed ? ['microphone'] : [],
 });
 const page = await context.newPage();
 const errors = [];
@@ -46,11 +47,18 @@ async function run(c) {
   throw new Error('unknown action ' + a);
 }
 http.createServer(async (req, res) => {
+  if (req.method !== 'POST' || req.headers.origin || req.headers.host !== `127.0.0.1:${port}` && req.headers.host !== `localhost:${port}`) {
+    res.writeHead(403).end();
+    return;
+  }
   let body = ''; for await (const ch of req) body += ch;
-  let out; const cmd = JSON.parse(body || '{}');
+  let out; let cmd;
+  try { cmd = JSON.parse(body); } catch { res.writeHead(400).end(); return; }
+  if (!cmd || typeof cmd.action !== 'string') { res.writeHead(400).end(); return; }
   if (cfg.keyboardOnly && ['clickRole', 'clickText', 'tapXY'].includes(cmd.action)) out = { error: 'This persona cannot use a pointer. Use press (Tab, Shift+Tab, Enter, Space, arrows).' };
   else if (cfg.noScreenshots && cmd.action === 'screenshot') out = { error: 'This persona cannot see the screen. Use snapshot (what a screen reader would expose).' };
   else { try { out = await run(cmd); } catch (e) { out = { error: String(e.message || e).split('\n')[0] }; } }
-  log({ cmd, out: out.aria ? '[aria]' : out });
+  const safeCmd = ['fill', 'type', 'press'].includes(cmd.action) ? { action: cmd.action } : cmd;
+  log({ cmd: safeCmd, out: out.aria ? '[aria]' : out });
   res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(out));
 }).listen(port, '127.0.0.1', () => console.log('driver ready', cfg.id, port));
