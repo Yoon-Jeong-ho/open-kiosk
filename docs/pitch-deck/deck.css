@@ -35,3 +35,5 @@ td.num,th.num{text-align:right;}
 .fade-up{animation:fu .6s ease-out both;}
 .d1{animation-delay:.15s}.d2{animation-delay:.3s}.d3{animation-delay:.45s}
 @keyframes fu{from{opacity:0;transform:translateY(24px)}}
+.dark td{color:var(--paper);border-color:#50617C;}
+.dark .card .tag{color:#FFAA72;}

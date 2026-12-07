@@ -9,6 +9,8 @@
 - 결과 정리 템플릿: [`user-test/RESULTS_TEMPLATE.md`](user-test/RESULTS_TEMPLATE.md)
 - 집계: `node scripts/user-test-summary.mjs docs/user-test/tasks.csv docs/user-test/sus.csv` → 발표용 표가 Markdown으로 나옵니다.
 
+이 문서는 발표 전 진행할 수 있는 단기 탐색 시험안입니다. 실제 참여 기록은 동의받은 익명 집계만 공개합니다. 이후 매장 검증에서는 6명씩 두 차례의 사전 관찰과 새 참여자 120명의 비교 시험을 계획합니다. 두 단계의 목표와 결과를 섞지 않습니다. [12주 매장 계획](BUSINESS_MODEL.md)
+
 ## 1. 이번 테스트로 답할 질문
 
 | # | 질문 | 왜 중요한가 | 보는 지표 |
