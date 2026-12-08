@@ -4,7 +4,7 @@
 
 [발표 자료 모음](README.md) · [슬라이드 PDF](files/Open-Kiosk-IR.pdf) · [시연 영상](../../public/media/voice-order-demo.mp4) · [예상 질의응답](QNA.md)
 
-발표자 A가 1~9쪽(문제, 서비스 고도화, 사용자 테스트), 발표자 B가 10~18쪽(창업 전략·BM, 런치·투자)을 맡습니다. 19~24쪽은 질의응답용 부록입니다. 이 파일은 `build/notes.py`가 PPTX 발표자 노트에서 만듭니다.
+발표자 A가 1~9쪽(문제, 서비스 고도화, 사용자 테스트), 발표자 B가 10~18쪽(창업 전략·BM, 런치·투자)을 맡습니다. 19~24쪽은 질의응답용 부록입니다. 이 파일은 `generator/notes.py`가 PPTX 발표자 노트에서 만듭니다.
 
 <a name="part-a"></a>
 
