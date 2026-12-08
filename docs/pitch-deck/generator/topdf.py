@@ -26,11 +26,18 @@ def walk(sh):
     if sh.supportsService("com.sun.star.drawing.GroupShape"):
         for i in range(sh.getCount()): walk(sh.getByIndex(i))
         return
-    if sh.supportsService("com.sun.star.drawing.TableShape"):
+    if sh.ShapeType == "com.sun.star.drawing.TableShape":
         m = sh.Model
         for r in range(m.Rows.Count):
             for c in range(m.Columns.Count):
-                fix_text(m.getCellByPosition(c, r).getText())
+                cell = m.getCellByPosition(c, r)
+                try: cell.ParaIsCharacterDistance = False
+                except Exception: pass
+                fix_text(cell.getText())
+                try:
+                    tc = cell.getText().createTextCursor(); tc.gotoStart(False); tc.gotoEnd(True)
+                    tc.ParaIsCharacterDistance = False
+                except Exception: pass
         return
     if hasattr(sh, "getText"):
         try: fix_text(sh.getText())
