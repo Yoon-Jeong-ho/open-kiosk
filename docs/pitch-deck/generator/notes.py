@@ -17,9 +17,14 @@ for i, s in enumerate(prs.slides, 1):
     # 일반 장: 제목 한 개 / 구간 표지: 번호 + 제목
     title = " ".join(big[:2]) if big and len(big[0]) <= 3 else (big[0] if big else "")
     note = s.notes_slide.notes_text_frame.text if s.has_notes_slide else ""
-    head, _, rest = note.partition("\n")
+    note = note.strip()
+    if note.startswith("[발표자"):
+        head, _, rest = note.partition("\n")
+    else:  # 발표자 머리말을 지운 노트도 본문으로 읽는다
+        head, rest = "", note
     speech, _, ref = rest.partition("\n\n[참고]")
-    slides.append(dict(n=i, title=title, head=head.strip("[]"), speech=speech.strip(), ref=ref.strip()))
+    hidden = s._element.get("show") == "0"  # 숨긴 장은 PDF에 없다
+    slides.append(dict(n=i, title=title, head=head.strip("[]"), speech=speech.strip(), ref=ref.strip(), hidden=hidden))
 # md
 md = ["# Open Kiosk 2차 발표 대본", "", "말하면 화면이 바뀌는 AI 음성 키오스크", "",
       "[발표 자료 모음](README.md) · [슬라이드 PDF](files/Open-Kiosk-IR.pdf) · [시연 영상](../../public/media/voice-order-demo.mp4) · [예상 질의응답](QNA.md)", "",
@@ -29,7 +34,7 @@ for s in slides:
     if s["n"] in anchors:
         a, h = anchors[s["n"]]
         md += [f'<a name="{a}"></a>', ""] + ([h, ""] if h else [])
-    md += [f"### {s['n']}. {s['title'] or '구간 표지'}", "", f"**{s['head']}**", "", s["speech"], ""]
+    md += [f"### {s['n']}. {s['title'] or '구간 표지'}" + (" (숨긴 장)" if s["hidden"] else ""), ""] + ([f"**{s['head']}**", ""] if s["head"] else []) + [s["speech"], ""]
     if s["ref"]: md += ["<details>", "<summary>참고</summary>", "", s["ref"], "", "</details>", ""]
 open(os.path.join(outdir, "speaker-notes.md"), "w").write("\n".join(md))
 # html
@@ -43,7 +48,9 @@ article{display:grid;grid-template-columns:38% 1fr;gap:4%;padding:32px 0;border-
 .who{color:#466f2c;font-weight:700;font-size:15px}.speech{font-size:20px;line-height:1.85;white-space:pre-line}details{margin-top:14px;color:#4f5a4b;font-size:16px}
 @media(max-width:820px){article{grid-template-columns:1fr}}@media print{details,video{display:none}article{display:block;break-inside:avoid}}"""
 out = [f"<!doctype html><html lang='ko'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Open Kiosk 2차 투자 발표 대본</title><style>{css}</style><main><header><h1>Open Kiosk 2차 투자 발표 대본</h1><p>발표자 A 1~16쪽 · 발표자 B 17~40쪽 · 약 25.5분</p></header>"]
-for s, im in zip(slides, imgs):
+shown = [s for s in slides if not s["hidden"]]
+assert len(shown) == len(imgs), (len(shown), len(imgs))
+for s, im in zip(shown, imgs):
     b = base64.b64encode(open(os.path.join(tmp, im), "rb").read()).decode()
     extra = ""
     if s["n"] == 11 and vid:
@@ -52,4 +59,4 @@ for s, im in zip(slides, imgs):
     out.append(f"<article><figure style='margin:0'><img alt='{s['n']}쪽' src='data:image/jpeg;base64,{b}'>{extra}</figure><div><p class='who'>{s['n']}쪽 · {html.escape(s['head'])}</p><h2>{html.escape(s['title'] or '구간 표지')}</h2><p class='speech'>{html.escape(s['speech'])}</p>{ref}</div></article>")
 out.append("</main></html>")
 open(os.path.join(outdir, "files/Open-Kiosk-speaker-notes.html"), "w").write("".join(out))
-print("notes:", len(slides), "slides")
+print("notes:", len(slides), "slides,", len(slides) - len(shown), "hidden")
