@@ -23,8 +23,8 @@ for i, s in enumerate(prs.slides, 1):
 # md
 md = ["# Open Kiosk 2차 발표 대본", "", "말하면 화면이 바뀌는 AI 음성 키오스크", "",
       "[발표 자료 모음](README.md) · [슬라이드 PDF](files/Open-Kiosk-IR.pdf) · [시연 영상](../../public/media/voice-order-demo.mp4) · [예상 질의응답](QNA.md)", "",
-      "발표자 A가 1~17쪽(문제·왜 지금, 서비스 고도화와 라이브 시연, 사용자 테스트), 발표자 B가 18~40쪽(시장·경쟁, 창업 전략·BM, 특허, 파일럿·런치·투자)을 맡습니다. 시연 포함 약 25분이며 부록은 없습니다. 이 파일은 `generator/notes.py`가 PPTX 발표자 노트에서 만듭니다.", ""]
-anchors = {1: ("part-a", "## 발표자 A · 문제, 서비스 고도화와 시연, 사용자 테스트"), 18: ("part-b", "## 발표자 B · 시장·경쟁, 창업 전략·BM, 특허, 파일럿·런치·투자"), 23: ("patent", None)}
+      "발표자 A가 1~16쪽(문제·왜 지금, 서비스 고도화와 라이브 시연, 사용자 테스트), 발표자 B가 17~39쪽(시장·경쟁, 창업 전략·BM, 특허, 파일럿·런치·투자)을 맡습니다. 시연 포함 약 25분이며 부록은 없습니다. 이 파일은 `generator/notes.py`가 PPTX 발표자 노트에서 만듭니다.", ""]
+anchors = {1: ("part-a", "## 발표자 A · 문제, 서비스 고도화와 시연, 사용자 테스트"), 17: ("part-b", "## 발표자 B · 시장·경쟁, 창업 전략·BM, 특허, 파일럿·런치·투자"), 22: ("patent", None)}
 for s in slides:
     if s["n"] in anchors:
         a, h = anchors[s["n"]]
@@ -42,11 +42,11 @@ main{width:min(94%,1170px);margin:auto}header{padding:36px 0 18px}h1{margin:0 0 
 article{display:grid;grid-template-columns:38% 1fr;gap:4%;padding:32px 0;border-top:1px solid #ced6c4}img{width:100%;border:1px solid #ced6c4}
 .who{color:#466f2c;font-weight:700;font-size:15px}.speech{font-size:20px;line-height:1.85;white-space:pre-line}details{margin-top:14px;color:#4f5a4b;font-size:16px}
 @media(max-width:820px){article{grid-template-columns:1fr}}@media print{details,video{display:none}article{display:block;break-inside:avoid}}"""
-out = [f"<!doctype html><html lang='ko'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Open Kiosk 2차 투자 발표 대본</title><style>{css}</style><main><header><h1>Open Kiosk 2차 투자 발표 대본</h1><p>발표자 A 1~17쪽 · 발표자 B 18~40쪽 · 약 25분</p></header>"]
+out = [f"<!doctype html><html lang='ko'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Open Kiosk 2차 투자 발표 대본</title><style>{css}</style><main><header><h1>Open Kiosk 2차 투자 발표 대본</h1><p>발표자 A 1~16쪽 · 발표자 B 17~39쪽 · 약 25분</p></header>"]
 for s, im in zip(slides, imgs):
     b = base64.b64encode(open(os.path.join(tmp, im), "rb").read()).decode()
     extra = ""
-    if s["n"] == 12 and vid:
+    if s["n"] == 11 and vid:
         extra = f"<video controls preload='metadata' playsinline style='width:100%;margin-top:12px' src='data:video/mp4;base64,{vid}'></video>"
     ref = f"<details><summary>참고</summary><p>{html.escape(s['ref'])}</p></details>" if s["ref"] else ""
     out.append(f"<article><figure style='margin:0'><img alt='{s['n']}쪽' src='data:image/jpeg;base64,{b}'>{extra}</figure><div><p class='who'>{s['n']}쪽 · {html.escape(s['head'])}</p><h2>{html.escape(s['title'] or '구간 표지')}</h2><p class='speech'>{html.escape(s['speech'])}</p>{ref}</div></article>")
