@@ -55,8 +55,11 @@ for s, im in zip(shown, imgs):
     extra = ""
     if s["n"] == 11 and vid:
         extra = f"<video controls preload='metadata' playsinline style='width:100%;margin-top:12px' src='data:video/mp4;base64,{vid}'></video>"
+        vid = None
     ref = f"<details><summary>참고</summary><p>{html.escape(s['ref'])}</p></details>" if s["ref"] else ""
     out.append(f"<article><figure style='margin:0'><img alt='{s['n']}쪽' src='data:image/jpeg;base64,{b}'>{extra}</figure><div><p class='who'>{s['n']}쪽 · {html.escape(s['head'])}</p><h2>{html.escape(s['title'] or '구간 표지')}</h2><p class='speech'>{html.escape(s['speech'])}</p>{ref}</div></article>")
+if vid:  # 시연 장을 숨겨도 대체 영상은 남긴다
+    out.append(f"<article><figure style='margin:0'><video controls preload='metadata' playsinline style='width:100%' src='data:video/mp4;base64,{vid}'></video></figure><div><p class='who'>시연 대체 영상</p><h2>라이브 시연이 안 될 때 틀 영상</h2></div></article>")
 out.append("</main></html>")
 open(os.path.join(outdir, "files/Open-Kiosk-speaker-notes.html"), "w").write("".join(out))
 print("notes:", len(slides), "slides,", len(slides) - len(shown), "hidden")
