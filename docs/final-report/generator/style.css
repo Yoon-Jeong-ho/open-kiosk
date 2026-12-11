@@ -1,0 +1,18 @@
+@page { size: A4; }
+body { font-family: 'Pretendard', sans-serif; font-size: 10.3pt; line-height: 1.62; color: #1d2320; word-break: keep-all; }
+h1 { font-size: 26pt; color: #253028; margin: 0 0 4px; border-bottom: 6px solid #D9F78B; padding-bottom: 8px; }
+h1 + p strong { font-size: 13pt; color: #253028; }
+h2 { font-size: 15pt; color: #253028; margin-top: 26px; padding: 4px 0 4px 10px; border-left: 6px solid #D9F78B; break-after: avoid; }
+h3 { font-size: 11.5pt; color: #253028; margin-top: 16px; break-after: avoid; }
+hr { border: 0; border-top: 1px solid #d5dbd6; margin: 18px 0; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0 12px; font-size: 9.2pt; }
+tr { break-inside: avoid; }
+th { background: #253028; color: #fff; font-weight: 600; padding: 5px 7px; text-align: left; }
+td { border-bottom: 1px solid #dfe4e0; padding: 4px 7px; vertical-align: top; }
+tr:nth-child(even) td { background: #f6f9f3; }
+blockquote { margin: 10px 0; padding: 8px 12px; background: #f3fbe2; border-left: 4px solid #9cc63c; color: #3a443d; font-size: 9.4pt; }
+a { color: #2f6b3a; text-decoration: none; }
+ul, ol { padding-left: 20px; } li { margin: 2px 0; }
+h2#요약 { break-before: auto; }
+h2[id^="1-"] { break-before: page; }
+strong { color: #111; }
