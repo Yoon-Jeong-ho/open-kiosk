@@ -4,6 +4,12 @@
 
 [![Open Kiosk 2차 투자 발표 표지](files/cover.png)](files/Open-Kiosk-IR.pdf)
 
+## 투자자용 IR 요약본
+
+[PowerPoint 내려받기](https://github.com/Yoon-Jeong-ho/open-kiosk/raw/refs/heads/main/docs/pitch-deck/files/Open-Kiosk-Investor-IR.pptx) · [저장소에서 보기](files/Open-Kiosk-Investor-IR.pptx)
+
+17장으로 구성한 투자 제안서입니다. 음성과 터치를 함께 쓰는 주문 경험, 23명의 사용자 시험 결과, 점주 도입 비용, 매장당 기여이익, 3년 손익 전망과 12주 투자금 사용 계획을 담았습니다. 요금과 재무 전망은 출시 전 가정입니다. 두 사람의 대본은 PowerPoint 발표자 노트에서 볼 수 있습니다.
+
 ## 2차 투자 발표
 
 본문 42장(구간 표지 4장, 숨긴 장 2장 포함)이고 부록은 없습니다. 두 사람이 라이브 시연 약 4분을 포함해 약 27분 동안 발표합니다(전환·질의 포함 25~30분). 시연이 안 되면 31초 시연 영상으로 대신합니다. 흐름은 문제 → 1차·2차 연결 → 서비스 고도화 → 사용자 테스트 → 창업 전략·BM → 서비스 런치·투자 제안 순서이고, 디자인은 1차 발표 자료를 따릅니다. 덱은 [generator/](generator/) 스크립트로 다시 만들 수 있습니다.
